@@ -1,0 +1,27 @@
+﻿# Dependencias
+node_modules/
+*/node_modules/
+
+# Variables de entorno y credenciales sensibles
+.env
+*/.env
+*.pem
+*.pfx
+*.p12
+service-account*.json
+
+# Almacenamiento de planillas y boletas (datos personales/confidenciales)
+backend/storage/*
+!backend/storage/.gitkeep
+backend/storage/*/*
+!backend/storage/*/.gitkeep
+
+# Builds de producción
+frontend/dist/
+backend/dist/
+
+# Logs y archivos del sistema
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
