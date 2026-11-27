@@ -1,3 +1,4 @@
+// backend/src/services/xlsParserService.js
 import XLSX from 'xlsx';
 
 function formatearFechaExcel(valor) {
@@ -138,38 +139,4 @@ export function procesarArchivoBoletasXls(bufferArchivo) {
   };
 
   return { metaPlanilla, resumen, boletas };
-}
-```[cite: 7, 8]
-
-### Ejemplo de conexión completa (`xlsParserService` -> `planillaBoletaService`)
-
-```javascript
-import fs from 'fs';
-import { verificarConexion } from './db.js';
-import { procesarArchivoBoletasXls } from './xlsParserService.js';
-import { procesarPlanillaYGenerarPdfs } from './planillaBoletaService.js';
-
-export async function ejecutarCargaPlanilla({
-  rutaXls,
-  grupoId,
-  usuarioId = null,
-  ipOrigen = null,
-}) {
-  await verificarConexion();
-  const buffer = fs.readFileSync(rutaXls);
-  const { metaPlanilla, resumen, boletas } = procesarArchivoBoletasXls(buffer);
-
-  const resultado = await procesarPlanillaYGenerarPdfs({
-    metaPlanilla: {
-      ...metaPlanilla,
-      grupoId,
-      archivoXlsNombre: rutaXls.split(/[/\\]/).pop(),
-      rutaXlsGuardado: rutaXls,
-    },
-    boletasData: boletas,
-    usuarioId,
-    ipOrigen,
-  });
-
-  return { resumen, ...resultado };
 }

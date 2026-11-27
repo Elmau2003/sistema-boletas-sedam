@@ -1,7 +1,8 @@
+// backend/src/services/planillaBoletaService.js
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { pool } from './db.js';
+import { pool } from '../../db.js';
 import { generarBoletaPdf } from './pdfGeneratorService.js';
 
 function calcularSha256Buffer(rutaArchivo) {
@@ -23,12 +24,15 @@ function armarNombreBoleta(anio, mes, dni) {
   return `${anio}_${mm}_${normalizarDni(dni)}.pdf`;
 }
 
-/**
- * Procesa una planilla ya parseada desde .xls:
- * 1) Guarda/actualiza en `planillas`
- * 2) Genera el PDF sin firmar de cada trabajador
- * 3) Guarda/actualiza en `boletas` y registra en `auditoria_entregas`
- */
+function resolverRegimenBoleta({ trabRegimen, grupoNombre, boletaRegimen, metaRegimen }) {
+  for (const candidato of [trabRegimen, grupoNombre, boletaRegimen, metaRegimen]) {
+    if (typeof candidato === 'string' && candidato.trim().length > 0) {
+      return candidato.trim();
+    }
+  }
+  return '';
+}
+
 export async function procesarPlanillaYGenerarPdfs({
   metaPlanilla,
   boletasData,
@@ -41,7 +45,6 @@ export async function procesarPlanillaYGenerarPdfs({
   try {
     await client.query('BEGIN');
 
-    // Resolver grupo_id desde código o ID
     let grupoId = metaPlanilla.grupoId;
     if (!grupoId && metaPlanilla.grupoCodigo) {
       const grpRes = await client.query(
@@ -154,21 +157,32 @@ export async function procesarPlanillaYGenerarPdfs({
       const nombreArchivoPdf = armarNombreBoleta(metaPlanilla.anio, metaPlanilla.mes, dniLimpiado);
       const rutaPdfGenerado = path.join(carpetaPlanilla, nombreArchivoPdf);
 
-      // Asegurar que el trabajador exista en `trabajadores` para no violar FK
       const trabRes = await client.query(
-        'SELECT codigo, correo, autorizo_envio_digital FROM trabajadores WHERE codigo = $1',
-        [b.codigo]
+        `
+        SELECT t.codigo, t.correo, t.autorizo_envio_digital, t.regimen, t.grupo_id, g.nombre AS grupo_nombre
+        FROM trabajadores t
+        LEFT JOIN grupos_laborales g ON g.id = COALESCE(t.grupo_id, $2)
+        WHERE t.codigo = $1
+        `,
+        [b.codigo, grupo.id]
       );
       if (trabRes.rows.length === 0) {
         throw new Error(`Trabajador no registrado en BD con código: ${b.codigo} (DNI ${dniLimpiado})`);
       }
       const trab = trabRes.rows[0];
 
+      const regimenEfectivo = resolverRegimenBoleta({
+        trabRegimen: trab.regimen,
+        grupoNombre: trab.grupo_nombre || grupo.nombre,
+        boletaRegimen: b.regimen,
+        metaRegimen: metaPlanilla.regimenNombre,
+      });
+
       await generarBoletaPdf({
-        boleta: { ...b, dni: dniLimpiado },
+        boleta: { ...b, dni: dniLimpiado, regimen: regimenEfectivo },
         metaPlanilla,
-        regimenNombre: metaPlanilla.regimenNombre || b.regimen,
-        grupoNombre: grupo.nombre,
+        regimenNombre: regimenEfectivo,
+        grupoNombre: trab.grupo_nombre || grupo.nombre,
         rutaSalida: rutaPdfGenerado,
       });
 
@@ -195,7 +209,7 @@ export async function procesarPlanillaYGenerarPdfs({
           area: b.area || b.costoCompleto || null,
           nivel: b.nivel || null,
           grupoOcupacional: b.grupoOcupacional || null,
-          regimen: b.regimen || grupo.nombre,
+          regimen: regimenEfectivo || grupo.nombre,
           fechaIngreso: b.fechaIngreso || null,
           fechaCese: b.fechaCese || null,
         },
