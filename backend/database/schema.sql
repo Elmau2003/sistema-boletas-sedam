@@ -1,6 +1,7 @@
 -- ============================================================================
 -- BASE DE DATOS: SISTEMA DE BOLETAS DE PAGO DIGITALES - E.P.S. SEDAM HUANCAYO
 -- Motor: PostgreSQL 15+
+-- RUC: 20121796857 | JR. JUNIN Nº 987 - HUANCAYO
 -- ============================================================================
 
 -- 1. USUARIOS OPERADORES DEL SISTEMA (Especialistas RR.HH. / Planillas)
@@ -16,7 +17,7 @@ CREATE TABLE usuarios_sistema (
     creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 2. CATÁLOGO DE GRUPOS LABORALES
+-- 2. CATÁLOGO DE REGÍMENES LABORALES
 CREATE TABLE grupos_laborales (
     id SERIAL PRIMARY KEY,
     codigo VARCHAR(25) UNIQUE NOT NULL,
@@ -26,12 +27,12 @@ CREATE TABLE grupos_laborales (
 );
 
 INSERT INTO grupos_laborales (codigo, nombre, orden) VALUES
-    ('FUNCIONARIOS',   'Funcionarios',          1),
-    ('EMP_PERMANENTE', 'Empleados Permanentes', 2),
-    ('EMP_TEMPORAL',   'Empleados Temporales',  3),
-    ('OBR_PERMANENTE', 'Obreros Permanentes',   4),
-    ('OBR_TEMPORAL',   'Obreros Temporales',    5),
-    ('PRACTICANTES',   'Practicantes',          6);
+    ('FUNCIONARIOS', 'Funcionarios',       1),
+    ('EMP_ESTABLE',  'Empleados Estables', 2),
+    ('EMP_TEMPORAL', 'Empleados Temporales', 3),
+    ('OBR_ESTABLE',  'Obreros Estables',   4),
+    ('OBR_TEMPORAL', 'Obreros Temporales', 5),
+    ('PRACTICANTES', 'Practicantes',       6);
 
 -- 3. PADRÓN MAESTRO DE TRABAJADORES
 CREATE TABLE trabajadores (
@@ -41,6 +42,7 @@ CREATE TABLE trabajadores (
     grupo_id INT REFERENCES grupos_laborales(id),
     cargo VARCHAR(120),
     area VARCHAR(120),
+    grupo_ocupacional VARCHAR(100),
     nivel VARCHAR(80),
     regimen VARCHAR(80),
     fecha_ingreso DATE,
@@ -68,8 +70,10 @@ CREATE TABLE planillas (
     fecha_desde DATE,
     fecha_hasta DATE,
     fecha_aprobacion DATE,
+    fecha_pago DATE,
     detalle VARCHAR(200) NOT NULL,
     fuente_financiamiento VARCHAR(120),
+    codigo_planilla_regimen VARCHAR(40),
     archivo_xls_nombre VARCHAR(200) NOT NULL,
     ruta_xls_guardado TEXT NOT NULL,
     total_trabajadores INT NOT NULL DEFAULT 0,
@@ -78,7 +82,14 @@ CREATE TABLE planillas (
     total_aportes NUMERIC(12,2) NOT NULL DEFAULT 0,
     total_neto NUMERIC(12,2) NOT NULL DEFAULT 0,
     estado VARCHAR(25) NOT NULL DEFAULT 'PROCESADO'
-        CHECK (estado IN ('PROCESADO', 'ZIP_EXPORTADO', 'FIRMADO_PARCIAL', 'FIRMADO_COMPLETO', 'DISTRIBUIDO', 'ANULADA')),
+        CHECK (estado IN (
+            'PROCESADO',
+            'ZIP_EXPORTADO',
+            'FIRMADO_PARCIAL',
+            'FIRMADO_COMPLETO',
+            'DISTRIBUIDO',
+            'ANULADA'
+        )),
     cargado_por INT REFERENCES usuarios_sistema(id),
     cargado_en TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (grupo_id, anio, mes, detalle)
@@ -97,7 +108,12 @@ CREATE TABLE boletas (
     codigo_essalud VARCHAR(40),
     banco VARCHAR(80),
     cuenta_bancaria VARCHAR(40),
+    costo_codigo VARCHAR(30),
+    partida VARCHAR(40),
     dias_trabajados NUMERIC(5,2) DEFAULT 0,
+    horas_extras NUMERIC(6,2) DEFAULT 0,
+    horas_tardanza NUMERIC(6,2) DEFAULT 0,
+    horas_permisos NUMERIC(6,2) DEFAULT 0,
     total_ingresos NUMERIC(10,2) NOT NULL,
     total_descuentos NUMERIC(10,2) NOT NULL,
     total_aportes NUMERIC(10,2) NOT NULL,
@@ -106,6 +122,7 @@ CREATE TABLE boletas (
     nombre_archivo_pdf VARCHAR(120) NOT NULL,
     ruta_pdf_generado TEXT NOT NULL,
     ruta_pdf_firmado TEXT,
+    hash_sha256_generado VARCHAR(64),
     hash_sha256_firmado VARCHAR(64),
     drive_file_id VARCHAR(120),
     firmado_digitalmente BOOLEAN NOT NULL DEFAULT FALSE,
@@ -146,3 +163,18 @@ CREATE TABLE auditoria_entregas (
 );
 
 CREATE INDEX idx_auditoria_boleta ON auditoria_entregas(boleta_id);
+
+CREATE OR REPLACE FUNCTION bloquear_modificacion_auditoria()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'La tabla auditoria_entregas es inmutable: no se permite % ni borrar registros.', TG_OP;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_auditoria_no_update
+BEFORE UPDATE ON auditoria_entregas
+FOR EACH ROW EXECUTE FUNCTION bloquear_modificacion_auditoria();
+
+CREATE TRIGGER trg_auditoria_no_delete
+BEFORE DELETE ON auditoria_entregas
+FOR EACH ROW EXECUTE FUNCTION bloquear_modificacion_auditoria();
