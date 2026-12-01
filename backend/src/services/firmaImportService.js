@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import zlib from 'zlib';
-import { pool } from '../../db.js';
+import { pool } from '../config/db.js';
 
 function calcularSha256Archivo(rutaArchivo) {
   return new Promise((resolve, reject) => {
@@ -17,6 +17,11 @@ function calcularSha256Archivo(rutaArchivo) {
 
 function normalizarDni(dni) {
   return String(dni || '').replace(/\D/g, '').trim().padStart(8, '0');
+}
+
+function esBufferPdfValido(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 5) return false;
+  return buf.subarray(0, 5).toString('ascii') === '%PDF-';
 }
 
 function extraerEntradasZip(zipBuffer) {
@@ -103,9 +108,14 @@ function extraerEntradasZip(zipBuffer) {
       throw new Error(`Tamaño descomprimido no coincide en "${entryName}".`);
     }
 
+    const nombreSeguro = path.basename(entryName);
+    if (!nombreSeguro || nombreSeguro === '.' || nombreSeguro === '..') {
+      continue;
+    }
+
     entradas.push({
       nombreOriginal: entryName,
-      nombreBase: path.basename(entryName),
+      nombreBase: nombreSeguro,
       contenido,
     });
   }
@@ -117,11 +127,17 @@ function parsearNombrePdfBoleta(nombreBase) {
   const match = nombreBase.match(/^(\d{4})_(\d{2})_(\d{6,10})(\[F\])?\.pdf$/i);
   if (!match) return null;
 
+  const anio = Number(match[1]);
+  const mes = Number(match[2]);
+  const dni = normalizarDni(match[3]);
+  const mm = String(mes).padStart(2, '0');
+
   return {
-    anio: Number(match[1]),
-    mes: Number(match[2]),
-    dni: normalizarDni(match[3]),
+    anio,
+    mes,
+    dni,
     tieneMarcaFirmado: Boolean(match[4]),
+    nombreBaseEsperado: `${anio}_${mm}_${dni}.pdf`,
   };
 }
 
@@ -190,7 +206,16 @@ export async function importarZipFirmado({
         continue;
       }
 
-      const params = [parsed.dni, parsed.anio, parsed.mes];
+      if (!esBufferPdfValido(entrada.contenido)) {
+        reporte.errores.push({
+          archivo: entrada.nombreBase,
+          dni: parsed.dni,
+          motivo: 'El archivo extraído no tiene una cabecera PDF válida (%PDF-).',
+        });
+        continue;
+      }
+
+      const params = [parsed.dni, parsed.anio, parsed.mes, parsed.nombreBaseEsperado];
       let sqlBuscar = `
         SELECT
           b.id,
@@ -199,6 +224,7 @@ export async function importarZipFirmado({
           b.canal_asignado,
           b.estado_entrega,
           b.firmado_digitalmente,
+          b.nombre_archivo_pdf,
           p.anio,
           p.mes
         FROM boletas b
@@ -210,11 +236,15 @@ export async function importarZipFirmado({
       `;
 
       if (planillaId !== null && planillaId !== undefined) {
-        sqlBuscar += ' AND b.planilla_id = $4';
+        sqlBuscar += ' AND b.planilla_id = $5';
         params.push(Number(planillaId));
       }
 
-      sqlBuscar += ' ORDER BY b.id DESC LIMIT 1';
+      sqlBuscar += `
+        ORDER BY
+          CASE WHEN b.nombre_archivo_pdf = $4 THEN 0 ELSE 1 END,
+          b.id DESC
+      `;
 
       const bolRes = await client.query(sqlBuscar, params);
       if (bolRes.rows.length === 0) {
@@ -222,6 +252,19 @@ export async function importarZipFirmado({
           archivo: entrada.nombreBase,
           dni: parsed.dni,
           motivo: `No se encontró boleta para DNI ${parsed.dni} en periodo ${parsed.anio}-${String(parsed.mes).padStart(2, '0')}`,
+        });
+        continue;
+      }
+
+      if (
+        (planillaId === null || planillaId === undefined) &&
+        bolRes.rows.length > 1 &&
+        bolRes.rows[0].nombre_archivo_pdf !== parsed.nombreBaseEsperado
+      ) {
+        reporte.errores.push({
+          archivo: entrada.nombreBase,
+          dni: parsed.dni,
+          motivo: `Existen múltiples boletas para DNI ${parsed.dni} en el periodo ${parsed.anio}-${String(parsed.mes).padStart(2, '0')}; especifique planillaId.`,
         });
         continue;
       }

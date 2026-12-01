@@ -2,10 +2,10 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { pool } from '../../db.js';
+import { pool } from '../config/db.js';
 import { generarBoletaPdf } from './pdfGeneratorService.js';
 
-function calcularSha256Buffer(rutaArchivo) {
+function calcularSha256Archivo(rutaArchivo) {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
     const stream = fs.createReadStream(rutaArchivo);
@@ -16,7 +16,8 @@ function calcularSha256Buffer(rutaArchivo) {
 }
 
 function normalizarDni(dni) {
-  return String(dni || '').trim().padStart(8, '0');
+  const digitos = String(dni || '').replace(/\D/g, '').trim();
+  return digitos.padStart(8, '0');
 }
 
 function armarNombreBoleta(anio, mes, dni) {
@@ -33,6 +34,12 @@ function resolverRegimenBoleta({ trabRegimen, grupoNombre, boletaRegimen, metaRe
   return '';
 }
 
+function esCorreoValido(correo) {
+  if (typeof correo !== 'string') return false;
+  const lim = correo.trim();
+  return lim.length > 3 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lim);
+}
+
 export async function procesarPlanillaYGenerarPdfs({
   metaPlanilla,
   boletasData,
@@ -40,7 +47,15 @@ export async function procesarPlanillaYGenerarPdfs({
   ipOrigen = null,
   carpetaSalidaBase = path.join(process.cwd(), 'storage', 'sin_firma'),
 }) {
+  if (!metaPlanilla || typeof metaPlanilla !== 'object') {
+    throw new Error('Falta metaPlanilla para procesar la planilla.');
+  }
+  if (!Array.isArray(boletasData) || boletasData.length === 0) {
+    throw new Error('boletasData debe contener al menos una boleta.');
+  }
+
   const client = await pool.connect();
+  const archivosGeneradosEnCorrida = [];
 
   try {
     await client.query('BEGIN');
@@ -159,18 +174,25 @@ export async function procesarPlanillaYGenerarPdfs({
 
       const trabRes = await client.query(
         `
-        SELECT t.codigo, t.correo, t.autorizo_envio_digital, t.regimen, t.grupo_id, g.nombre AS grupo_nombre
+        SELECT
+          t.codigo,
+          t.correo,
+          t.autorizo_envio_digital,
+          t.regimen,
+          t.grupo_id,
+          g.nombre AS grupo_nombre
         FROM trabajadores t
         LEFT JOIN grupos_laborales g ON g.id = COALESCE(t.grupo_id, $2)
         WHERE t.codigo = $1
         `,
         [b.codigo, grupo.id]
       );
+
       if (trabRes.rows.length === 0) {
         throw new Error(`Trabajador no registrado en BD con código: ${b.codigo} (DNI ${dniLimpiado})`);
       }
-      const trab = trabRes.rows[0];
 
+      const trab = trabRes.rows[0];
       const regimenEfectivo = resolverRegimenBoleta({
         trabRegimen: trab.regimen,
         grupoNombre: trab.grupo_nombre || grupo.nombre,
@@ -185,13 +207,12 @@ export async function procesarPlanillaYGenerarPdfs({
         grupoNombre: trab.grupo_nombre || grupo.nombre,
         rutaSalida: rutaPdfGenerado,
       });
+      archivosGeneradosEnCorrida.push(rutaPdfGenerado);
 
-      const hashGenerado = await calcularSha256Buffer(rutaPdfGenerado);
-      const tieneCorreo =
-        Boolean(trab.autorizo_envio_digital) &&
-        typeof trab.correo === 'string' &&
-        trab.correo.trim().length > 0;
-      const canalAsignado = tieneCorreo ? 'CORREO' : 'VENTANILLA';
+      const hashGenerado = await calcularSha256Archivo(rutaPdfGenerado);
+      const tieneCorreoValido = Boolean(trab.autorizo_envio_digital) && esCorreoValido(trab.correo);
+      const canalAsignado = tieneCorreoValido ? 'CORREO' : 'VENTANILLA';
+      const correoDestino = tieneCorreoValido ? trab.correo.trim() : null;
 
       const detalleJson = {
         ingresos: b.ingresos || [],
@@ -303,7 +324,7 @@ export async function procesarPlanillaYGenerarPdfs({
           rutaPdfGenerado,
           hashGenerado,
           canalAsignado,
-          tieneCorreo ? trab.correo.trim() : null,
+          correoDestino,
         ]
       );
 
@@ -340,6 +361,9 @@ export async function procesarPlanillaYGenerarPdfs({
     };
   } catch (err) {
     await client.query('ROLLBACK');
+    for (const ruta of archivosGeneradosEnCorrida) {
+      fs.rmSync(ruta, { force: true });
+    }
     throw err;
   } finally {
     client.release();

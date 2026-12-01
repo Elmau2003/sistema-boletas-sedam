@@ -1,74 +1,46 @@
 // backend/src/services/zipExportService.js
 import fs from 'fs';
 import path from 'path';
-import zlib from 'zlib';
-import { pool } from '../../db.js';
+import archiver from 'archiver';
+import { pool } from '../config/db.js';
 
-function crearZipBuffer(archivos) {
-  const localParts = [];
-  const centralParts = [];
-  let offset = 0;
+function escribirZipEnDisco(archivos, rutaSalidaZip) {
+  return new Promise((resolve, reject) => {
+    const output = fs.createWriteStream(rutaSalidaZip);
+    const archive = archiver('zip', { zlib: { level: 9 } });
 
-  for (const { nombreArchivo, contenido } of archivos) {
-    const nameBuf = Buffer.from(nombreArchivo, 'utf8');
-    const dataBuf = Buffer.isBuffer(contenido) ? contenido : Buffer.from(contenido);
-    const crc = zlib.crc32(dataBuf) >>> 0;
+    let settled = false;
+    const fail = (err) => {
+      if (!settled) {
+        settled = true;
+        archive.destroy();
+        reject(err);
+      }
+    };
 
-    // Local file header (30 bytes + name + data)
-    const localHeader = Buffer.alloc(30);
-    localHeader.writeUInt32LE(0x04034b50, 0); // signature
-    localHeader.writeUInt16LE(20, 4);         // version needed (2.0)
-    localHeader.writeUInt16LE(0x0800, 6);     // UTF-8 filename flag
-    localHeader.writeUInt16LE(0, 8);          // compression method: 0 = STORE
-    localHeader.writeUInt16LE(0, 10);         // mod time
-    localHeader.writeUInt16LE(0x0021, 12);     // mod date
-    localHeader.writeUInt32LE(crc, 14);       // crc-32
-    localHeader.writeUInt32LE(dataBuf.length, 18); // compressed size
-    localHeader.writeUInt32LE(dataBuf.length, 22); // uncompressed size
-    localHeader.writeUInt16LE(nameBuf.length, 26); // file name length
-    localHeader.writeUInt16LE(0, 28);         // extra field length
+    output.on('close', () => {
+      if (!settled) {
+        settled = true;
+        resolve(archive.pointer());
+      }
+    });
 
-    localParts.push(localHeader, nameBuf, dataBuf);
+    output.on('error', fail);
+    archive.on('warning', (err) => {
+      if (err.code !== 'ENOENT') {
+        fail(err);
+      }
+    });
+    archive.on('error', fail);
 
-    // Central directory header (46 bytes + name)
-    const centralHeader = Buffer.alloc(46);
-    centralHeader.writeUInt32LE(0x02014b50, 0); // signature
-    centralHeader.writeUInt16LE(20, 4);         // version made by
-    centralHeader.writeUInt16LE(20, 6);         // version needed
-    centralHeader.writeUInt16LE(0x0800, 8);     // UTF-8 flag
-    centralHeader.writeUInt16LE(0, 10);         // compression: STORE
-    centralHeader.writeUInt16LE(0, 12);         // mod time
-    centralHeader.writeUInt16LE(0x0021, 14);     // mod date
-    centralHeader.writeUInt32LE(crc, 16);       // crc-32
-    centralHeader.writeUInt32LE(dataBuf.length, 20); // compressed size
-    centralHeader.writeUInt32LE(dataBuf.length, 24); // uncompressed size
-    centralHeader.writeUInt16LE(nameBuf.length, 28); // file name length
-    centralHeader.writeUInt16LE(0, 30);         // extra field length
-    centralHeader.writeUInt16LE(0, 32);         // comment length
-    centralHeader.writeUInt16LE(0, 34);         // disk number start
-    centralHeader.writeUInt16LE(0, 36);         // internal file attributes
-    centralHeader.writeUInt32LE(0, 38);         // external file attributes
-    centralHeader.writeUInt32LE(offset, 42);    // relative offset of local header
+    archive.pipe(output);
 
-    centralParts.push(centralHeader, nameBuf);
-    offset += localHeader.length + nameBuf.length + dataBuf.length;
-  }
+    for (const { nombreArchivo, rutaArchivo } of archivos) {
+      archive.file(rutaArchivo, { name: nombreArchivo });
+    }
 
-  const centralSize = centralParts.reduce((acc, b) => acc + b.length, 0);
-  const centralOffset = offset;
-
-  // End of central directory record (22 bytes)
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);          // signature
-  eocd.writeUInt16LE(0, 4);                   // number of this disk
-  eocd.writeUInt16LE(0, 6);                   // disk with start of central directory
-  eocd.writeUInt16LE(archivos.length, 8);     // entries on this disk
-  eocd.writeUInt16LE(archivos.length, 10);    // total entries
-  eocd.writeUInt32LE(centralSize, 12);        // size of central directory
-  eocd.writeUInt32LE(centralOffset, 16);      // offset of start of central directory
-  eocd.writeUInt16LE(0, 20);                  // comment length
-
-  return Buffer.concat([...localParts, ...centralParts, eocd]);
+    archive.finalize();
+  });
 }
 
 export async function exportarZipSinFirmaPlanilla({
@@ -84,6 +56,7 @@ export async function exportarZipSinFirmaPlanilla({
   }
 
   const client = await pool.connect();
+  let rutaZip = null;
 
   try {
     await client.query('BEGIN');
@@ -119,23 +92,22 @@ export async function exportarZipSinFirmaPlanilla({
 
     const archivosZip = [];
     for (const b of bolRes.rows) {
-      if (!fs.existsSync(b.ruta_pdf_generado)) {
+      if (!b.ruta_pdf_generado || !fs.existsSync(b.ruta_pdf_generado)) {
         throw new Error(`No se encontró el PDF en disco para boleta ${b.id}: ${b.ruta_pdf_generado}`);
       }
-      const contenido = fs.readFileSync(b.ruta_pdf_generado);
+      const nombreSeguro = path.basename(b.nombre_archivo_pdf);
       archivosZip.push({
-        nombreArchivo: b.nombre_archivo_pdf,
-        contenido,
+        nombreArchivo: nombreSeguro,
+        rutaArchivo: b.ruta_pdf_generado,
       });
     }
 
     fs.mkdirSync(carpetaSalida, { recursive: true });
     const mm = String(planilla.mes).padStart(2, '0');
     const nombreZip = `planilla_${idNum}_${planilla.anio}_${mm}_sin_firma.zip`;
-    const rutaZip = path.join(carpetaSalida, nombreZip);
+    rutaZip = path.join(carpetaSalida, nombreZip);
 
-    const zipBuffer = crearZipBuffer(archivosZip);
-    fs.writeFileSync(rutaZip, zipBuffer);
+    const tamanoBytes = await escribirZipEnDisco(archivosZip, rutaZip);
 
     if (planilla.estado === 'PROCESADO') {
       await client.query(
@@ -152,7 +124,7 @@ export async function exportarZipSinFirmaPlanilla({
         `,
         [
           b.id,
-          `Incluido ${b.nombre_archivo_pdf} en ${nombreZip}`,
+          `Incluido ${path.basename(b.nombre_archivo_pdf)} en ${nombreZip}`,
           usuarioId,
           ipOrigen,
         ]
@@ -166,10 +138,13 @@ export async function exportarZipSinFirmaPlanilla({
       nombreZip,
       rutaZip,
       totalArchivos: archivosZip.length,
-      tamanoBytes: zipBuffer.length,
+      tamanoBytes,
     };
   } catch (err) {
     await client.query('ROLLBACK');
+    if (rutaZip) {
+      fs.rmSync(rutaZip, { force: true });
+    }
     throw err;
   } finally {
     client.release();

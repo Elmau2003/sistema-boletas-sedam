@@ -24,7 +24,9 @@ const PALETA = {
 };
 
 function formatoMoneda(valor) {
-  return Number(valor || 0).toLocaleString('es-PE', {
+  const num = Number(valor);
+  const seguro = Number.isFinite(num) ? num : 0;
+  return seguro.toLocaleString('es-PE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
@@ -47,28 +49,51 @@ function formatoFechaCorta(fecha) {
 }
 
 export function generarBoletaPdf({
-  boleta,
-  metaPlanilla,
+  boleta = {},
+  metaPlanilla = {},
   regimenNombre,
   grupoNombre,
   rutaSalida,
 }) {
   return new Promise((resolve, reject) => {
+    if (!rutaSalida) {
+      reject(new Error('Debe especificarse rutaSalida para generar el PDF.'));
+      return;
+    }
+
     fs.mkdirSync(path.dirname(rutaSalida), { recursive: true });
 
     const doc = new PDFDocument({ size: 'A4', margin: 30, autoFirstPage: false });
     const stream = fs.createWriteStream(rutaSalida);
 
-    stream.on('finish', () => resolve(rutaSalida));
-    stream.on('error', reject);
+    let settled = false;
+    const fail = (err) => {
+      if (!settled) {
+        settled = true;
+        stream.destroy();
+        fs.rmSync(rutaSalida, { force: true });
+        reject(err);
+      }
+    };
+
+    stream.on('finish', () => {
+      if (!settled) {
+        settled = true;
+        resolve(rutaSalida);
+      }
+    });
+
+    stream.on('error', fail);
+    doc.on('error', fail);
     doc.pipe(stream);
 
     doc.addPage({ size: 'A4', margin: 30 });
 
     const margenX = 30;
-    const anchoUtil = doc.page.width - margenX * 2; // 535.28 pt
+    const anchoUtil = doc.page.width - margenX * 2; // 535.28 pt en A4
     const etiquetaRegimen = (regimenNombre || grupoNombre || boleta.regimen || '-').toUpperCase();
-    const mesTexto = MESES[metaPlanilla.mes] || '';
+    const mesNum = Number(metaPlanilla.mes);
+    const mesTexto = mesNum >= 1 && mesNum <= 12 ? MESES[mesNum] : '';
 
     // =========================================================================
     // 1. CABECERA SUPERIOR: EMPLEADOR, PERIODO Y RECUADRO FIRMAONPE
@@ -76,7 +101,7 @@ export function generarBoletaPdf({
     const topY = 26;
     const anchoFirma = 165;
     const altoFirma = 42;
-    const firmaX = margenX + anchoUtil - anchoFirma; // 400.28 pt
+    const firmaX = margenX + anchoUtil - anchoFirma;
     const anchoIzq = firmaX - margenX - 8;
 
     doc
@@ -105,10 +130,15 @@ export function generarBoletaPdf({
       .font('Helvetica-Bold')
       .fontSize(8.5)
       .fillColor(PALETA.celesteTexto)
-      .text(`BOLETA DE PAGO  —  AÑO: ${metaPlanilla.anio}   MES: ${mesTexto}`, margenX, topY + 34.5, {
-        width: anchoIzq,
-        lineBreak: false,
-      });
+      .text(
+        `BOLETA DE PAGO  —  AÑO: ${metaPlanilla.anio || '-'}   MES: ${mesTexto || '-'}`,
+        margenX,
+        topY + 34.5,
+        {
+          width: anchoIzq,
+          lineBreak: false,
+        }
+      );
 
     const firmaRectX = 432.28;
     const firmaRectY = 22;
@@ -201,7 +231,10 @@ export function generarBoletaPdf({
     );
     dibujarCampo(
       'SUSP./VACACIONES',
-      boleta.motivoSuspension || (Number(boleta.horasPermisos || 0) > 0 ? `PERMISO (${Number(boleta.horasPermisos).toFixed(2)}H)` : '-'),
+      boleta.motivoSuspension ||
+        (Number(boleta.horasPermisos || 0) > 0
+          ? `PERMISO (${Number(boleta.horasPermisos).toFixed(2)}H)`
+          : '-'),
       margenX + 412,
       fichaY + 60.5,
       116
@@ -211,6 +244,11 @@ export function generarBoletaPdf({
     // 3. TABLAS ECONÓMICAS (AZUL, CELESTE Y GRIS)
     // =========================================================================
     const tablaY = fichaY + altoFicha + 6;
+    const altoCabecera = 16;
+    const altoTotal = 18;
+    const espacioPieReservado = 72;
+    const alturaMaximaTabla = Math.max(120, doc.page.height - 30 - tablaY - espacioPieReservado);
+
     const gap = 6;
     const anchoIng = 212;
     const anchoDesc = 172;
@@ -256,10 +294,12 @@ export function generarBoletaPdf({
       10
     );
 
-    const altoFila = maxFilas > 42 ? 9.0 : 10.2;
-    const altoCuerpo = maxFilas * altoFila + 8;
-    const altoCabecera = 16;
-    const altoTotal = 18;
+    const disponibleFilas = Math.max(60, alturaMaximaTabla - altoCabecera - altoTotal - 8);
+    const altoFila = Math.min(10.2, Math.max(6.5, disponibleFilas / maxFilas));
+    const altoCuerpo = Math.min(
+      Math.max(10 * 10.2 + 8, maxFilas * altoFila + 8),
+      alturaMaximaTabla - altoCabecera - altoTotal
+    );
 
     for (const col of columnas) {
       doc.rect(col.x, tablaY, col.w, altoCabecera).fillAndStroke(col.cabeceraFill, PALETA.grisBorde);
@@ -272,10 +312,12 @@ export function generarBoletaPdf({
       doc.rect(col.x, tablaY + altoCabecera, col.w, altoCuerpo).stroke(PALETA.grisBorde);
 
       let filaY = tablaY + altoCabecera + 4;
+      const limiteFilaY = tablaY + altoCabecera + altoCuerpo - altoFila + 1;
       const anchoMonto = 44;
       const anchoTexto = col.w - anchoMonto - 10;
 
       for (let i = 0; i < col.items.length; i++) {
+        if (filaY > limiteFilaY) break;
         const item = col.items[i];
 
         if (i % 2 === 1) {
@@ -328,22 +370,22 @@ export function generarBoletaPdf({
     // =========================================================================
     // 4. PIE INFERIOR: NETO A PAGAR Y NOTA LEGAL
     // =========================================================================
-    const pieY = tablaY + altoCabecera + altoCuerpo + altoTotal + 10;
+    const pieY = tablaY + altoCabecera + altoCuerpo + altoTotal + 8;
 
     doc
-      .roundedRect(margenX, pieY, 250, 44, 4)
+      .roundedRect(margenX, pieY, 250, 42, 4)
       .fillAndStroke(PALETA.celesteSuave, PALETA.celesteBorde);
     doc
       .font('Helvetica-Bold')
       .fontSize(8)
       .fillColor(PALETA.azulOscuro)
-      .text('NETO A PAGAR (S/)', margenX + 12, pieY + 7, { lineBreak: false });
+      .text('NETO A PAGAR (S/)', margenX + 12, pieY + 6.5, { lineBreak: false });
 
     doc
       .font('Helvetica-Bold')
       .fontSize(14.5)
       .fillColor(PALETA.azulMedio)
-      .text(`S/ ${formatoMoneda(boleta.netoPagar)}`, margenX + 12, pieY + 20, { lineBreak: false });
+      .text(`S/ ${formatoMoneda(boleta.netoPagar)}`, margenX + 12, pieY + 19, { lineBreak: false });
 
     doc
       .font('Helvetica')
@@ -352,8 +394,8 @@ export function generarBoletaPdf({
       .text(
         'Documento emitido conforme al D.S. N° 009-2011-TR. La firma digital incrustada tiene la misma validez y eficacia jurídica que la firma manuscrita (Ley N° 27269).',
         margenX,
-        pieY + 50,
-        { width: anchoUtil, lineBreak: false }
+        pieY + 47,
+        { width: anchoUtil, lineBreak: false, ellipsis: true }
       );
 
     doc.end();

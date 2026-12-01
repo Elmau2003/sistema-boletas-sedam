@@ -1,6 +1,16 @@
 // backend/src/services/ventanillaService.js
 import fs from 'fs';
-import { pool } from '../../db.js';
+import { pool } from '../config/db.js';
+import {
+  actualizarEstadoPlanillaSiDistribuida,
+  enviarCorreoBoleta,
+} from './correoService.js';
+
+function esCorreoValido(correo) {
+  if (typeof correo !== 'string') return false;
+  const lim = correo.trim();
+  return lim.length > 3 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lim);
+}
 
 /**
  * Lista boletas para ventanilla (pendientes o ya entregadas).
@@ -51,6 +61,7 @@ export async function listarBoletasVentanilla({
       b.ruta_pdf_firmado,
       b.hash_sha256_firmado,
       b.entregado_por,
+      b.entregado_presencial_en,
       b.enviado_en,
       b.correo_destino
     FROM boletas b
@@ -111,6 +122,7 @@ export async function listarBoletasEnviadas({
       COALESCE(b.correo_destino, t.correo) AS correo_destino,
       b.enviado_en,
       b.entregado_por,
+      b.entregado_presencial_en,
       b.ruta_pdf_firmado,
       b.hash_sha256_firmado,
       (
@@ -131,6 +143,7 @@ export async function listarBoletasEnviadas({
     WHERE ${condiciones.join(' AND ')}
     ORDER BY COALESCE(
       b.enviado_en,
+      b.entregado_presencial_en,
       (
         SELECT MAX(a.registrado_en)
         FROM auditoria_entregas a
@@ -153,6 +166,11 @@ export async function registrarEntregaVentanilla({
   usuarioId = null,
   ipOrigen = null,
 }) {
+  const idNum = Number(boletaId);
+  if (!Number.isInteger(idNum) || idNum <= 0) {
+    throw new Error(`boletaId inválido: ${boletaId}`);
+  }
+
   const client = await pool.connect();
 
   try {
@@ -175,7 +193,7 @@ export async function registrarEntregaVentanilla({
       WHERE b.id = $1
       FOR UPDATE OF b
       `,
-      [Number(boletaId)]
+      [idNum]
     );
 
     if (bolRes.rows.length === 0) {
@@ -196,6 +214,7 @@ export async function registrarEntregaVentanilla({
       SET
         estado_entrega = 'ENTREGADO_VENTANILLA',
         entregado_por = COALESCE($2, entregado_por),
+        entregado_presencial_en = NOW(),
         mensaje_error = NULL
       WHERE id = $1
       `,
@@ -217,28 +236,7 @@ export async function registrarEntregaVentanilla({
       ]
     );
 
-    const estadoPlanRes = await client.query(
-      `
-      SELECT
-        COUNT(*)::int AS total,
-        COUNT(*) FILTER (WHERE estado_entrega IN ('ENVIADO_CORREO', 'ENTREGADO_VENTANILLA'))::int AS distribuidas
-      FROM boletas
-      WHERE planilla_id = $1
-      `,
-      [boleta.planilla_id]
-    );
-
-    const { total, distribuidas } = estadoPlanRes.rows[0];
-    if (total > 0 && distribuidas === total) {
-      await client.query(
-        `
-        UPDATE planillas
-        SET estado = 'DISTRIBUIDO'
-        WHERE id = $1 AND estado NOT IN ('ANULADA')
-        `,
-        [boleta.planilla_id]
-      );
-    }
+    await actualizarEstadoPlanillaSiDistribuida(client, boleta.planilla_id);
 
     await client.query('COMMIT');
 
@@ -269,6 +267,11 @@ export async function reenviarBoleta({
   usuarioId = null,
   ipOrigen = null,
 }) {
+  const idNum = Number(boletaId);
+  if (!Number.isInteger(idNum) || idNum <= 0) {
+    throw new Error(`boletaId inválido: ${boletaId}`);
+  }
+
   const client = await pool.connect();
 
   try {
@@ -285,15 +288,19 @@ export async function reenviarBoleta({
         b.firmado_digitalmente,
         b.ruta_pdf_firmado,
         b.nombre_archivo_pdf,
+        b.hash_sha256_firmado,
         COALESCE($2, b.correo_destino, t.correo) AS correo_objetivo,
         t.dni,
-        t.nombres
+        t.nombres,
+        p.anio,
+        p.mes
       FROM boletas b
       INNER JOIN trabajadores t ON t.codigo = b.trabajador_codigo
+      INNER JOIN planillas p ON p.id = b.planilla_id
       WHERE b.id = $1
       FOR UPDATE OF b
       `,
-      [Number(boletaId), correoDestinoOverride]
+      [idNum, correoDestinoOverride]
     );
 
     if (bolRes.rows.length === 0) {
@@ -305,14 +312,20 @@ export async function reenviarBoleta({
       throw new Error(`La boleta ${boleta.id} aún no tiene PDF firmado en disco.`);
     }
 
-    if (boleta.canal_asignado === 'CORREO' || boleta.correo_objetivo) {
-      if (!boleta.correo_objetivo || !String(boleta.correo_objetivo).includes('@')) {
+    const destino = (boleta.correo_objetivo || '').trim();
+    const usarCorreo = boleta.canal_asignado === 'CORREO' || Boolean(correoDestinoOverride) || esCorreoValido(destino);
+
+    if (usarCorreo) {
+      if (!esCorreoValido(destino)) {
         throw new Error(`La boleta ${boleta.id} no tiene un correo destino válido para reenviar.`);
       }
 
-      if (typeof enviarFn === 'function') {
-        await enviarFn(boleta);
-      }
+      const ejecutorEnvio =
+        typeof enviarFn === 'function'
+          ? enviarFn
+          : (b) => enviarCorreoBoleta(b, { esReenvio: true, motivo });
+
+      await ejecutorEnvio({ ...boleta, correo_objetivo: destino });
 
       await client.query(
         `
@@ -324,7 +337,7 @@ export async function reenviarBoleta({
           mensaje_error = NULL
         WHERE id = $1
         `,
-        [boleta.id, boleta.correo_objetivo]
+        [boleta.id, destino]
       );
 
       await client.query(
@@ -334,17 +347,19 @@ export async function reenviarBoleta({
         `,
         [
           boleta.id,
-          `REENVIO_CORREO a ${boleta.correo_objetivo}${motivo ? ` | Motivo: ${motivo}` : ''}`,
+          `REENVIO_CORREO a ${destino}${motivo ? ` | Motivo: ${motivo}` : ''}`,
           usuarioId,
           ipOrigen,
         ]
       );
 
+      await actualizarEstadoPlanillaSiDistribuida(client, boleta.planilla_id);
       await client.query('COMMIT');
+
       return {
         boletaId: boleta.id,
         canal: 'CORREO',
-        correoDestino: boleta.correo_objetivo,
+        correoDestino: destino,
         estadoEntrega: 'ENVIADO_CORREO',
       };
     }
@@ -355,6 +370,7 @@ export async function reenviarBoleta({
       SET
         estado_entrega = 'ENTREGADO_VENTANILLA',
         entregado_por = COALESCE($2, entregado_por),
+        entregado_presencial_en = NOW(),
         mensaje_error = NULL
       WHERE id = $1
       `,
@@ -374,7 +390,9 @@ export async function reenviarBoleta({
       ]
     );
 
+    await actualizarEstadoPlanillaSiDistribuida(client, boleta.planilla_id);
     await client.query('COMMIT');
+
     return {
       boletaId: boleta.id,
       canal: 'VENTANILLA',
