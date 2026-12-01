@@ -1,11 +1,16 @@
+// src/server.js
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
-import dotenv from 'dotenv';
 import { pool, verificarConexionBD } from './config/db.js';
 
-dotenv.config();
+import authRoutes from './routes/auth.routes.js';
+import gruposRoutes from './routes/grupos.routes.js';
+import planillasRoutes from './routes/planillas.routes.js';
+import trabajadoresRoutes from './routes/trabajadores.routes.js';
+import boletasRoutes from './routes/boletas.routes.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3005);
@@ -29,8 +34,7 @@ app.use(
 app.use(morgan('dev'));
 app.use(express.json({ limit: '10mb' }));
 
-// Ruta de verificación de salud y grupos laborales
-app.get('/api/health', async (req, res, next) => {
+app.get('/api/health', async (_req, res, next) => {
   try {
     const { rows } = await pool.query(
       'SELECT id, codigo, nombre FROM grupos_laborales WHERE activo = TRUE ORDER BY orden'
@@ -41,13 +45,17 @@ app.get('/api/health', async (req, res, next) => {
   }
 });
 
-// Middleware 404 para rutas no encontradas
-app.use((req, res) => {
+app.use('/api/auth', authRoutes);
+app.use('/api/grupos', gruposRoutes);
+app.use('/api/planillas', planillasRoutes);
+app.use('/api/trabajadores', trabajadoresRoutes);
+app.use('/api/boletas', boletasRoutes);
+
+app.use((_req, res) => {
   res.status(404).json({ ok: false, error: 'Ruta no encontrada.' });
 });
 
-// Middleware centralizado de manejo de errores
-app.use((err, req, res, _next) => {
+app.use((err, _req, res, _next) => {
   const status = err.status || err.statusCode || 500;
   const mensaje = status >= 500 ? 'Error interno del servidor.' : err.message;
   if (status >= 500) {
