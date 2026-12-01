@@ -1,0 +1,279 @@
+// backend/src/services/correoService.js
+import fs from 'fs';
+import path from 'path';
+import nodemailer from 'nodemailer';
+import { pool } from '../../db.js';
+
+const MESES = [
+  '',
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+];
+
+function crearTransporter() {
+  const host = process.env.SMTP_HOST;
+  const port = Number(process.env.SMTP_PORT || 587);
+  const secure = process.env.SMTP_SECURE === 'true';
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+
+  if (!host) {
+    throw new Error('Falta configurar SMTP_HOST en las variables de entorno.');
+  }
+
+  const config = {
+    host,
+    port,
+    secure,
+  };
+
+  if (user && pass) {
+    config.auth = { user, pass };
+  }
+
+  return nodemailer.createTransport(config);
+}
+
+export async function verificarConexionSmtp() {
+  const transporter = crearTransporter();
+  await transporter.verify();
+  return true;
+}
+
+/**
+ * Envía el PDF firmado de una boleta por correo electrónico.
+ * Sirve tanto para envíos iniciales como callback `enviarFn` de `reenviarBoleta`.
+ */
+export async function enviarCorreoBoleta(boleta, { esReenvio = false, motivo = null } = {}) {
+  const destino = boleta.correo_objetivo || boleta.correo_destino || boleta.correo;
+  if (!destino || !String(destino).includes('@')) {
+    throw new Error(`La boleta ${boleta.id || boleta.boleta_id} no tiene correo destino válido.`);
+  }
+
+  const rutaPdf = boleta.ruta_pdf_firmado;
+  if (!rutaPdf || !fs.existsSync(rutaPdf)) {
+    throw new Error(`No existe el PDF firmado en disco para la boleta ${boleta.id || boleta.boleta_id}.`);
+  }
+
+  const nombreAdjunto = boleta.nombre_archivo_pdf || path.basename(rutaPdf);
+  const nombreMes = MESES[Number(boleta.mes)] || String(boleta.mes || '');
+  const periodoTexto = boleta.anio && boleta.mes ? `${nombreMes} ${boleta.anio}` : 'remuneraciones';
+  const prefijoAsunto = esReenvio ? '[REENVÍO] ' : '';
+
+  const asunto = `${prefijoAsunto}Boleta de Pago Firmada - ${periodoTexto} | E.P.S. SEDAM Huancayo`;
+
+  const textoPlano = [
+    `Estimado(a) ${boleta.nombres || 'trabajador(a)'},`,
+    '',
+    `Adjuntamos su boleta de pago firmada digitalmente correspondiente a ${periodoTexto}.`,
+    boleta.dni ? `DNI: ${boleta.dni}` : null,
+    boleta.hash_sha256_firmado ? `Hash SHA-256 (PDF firmado): ${boleta.hash_sha256_firmado}` : null,
+    esReenvio && motivo ? `Motivo del reenvío: ${motivo}` : null,
+    '',
+    'E.P.S. SEDAM Huancayo - Área de Planillas / Recursos Humanos.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const transporter = crearTransporter();
+  const from = process.env.SMTP_FROM || process.env.SMTP_USER;
+  const replyTo = process.env.SMTP_REPLY_TO || undefined;
+
+  const info = await transporter.sendMail({
+    from,
+    ...(replyTo ? { replyTo } : {}),
+    to: destino,
+    subject: asunto,
+    text: textoPlano,
+    attachments: [
+      {
+        filename: nombreAdjunto,
+        path: rutaPdf,
+        contentType: 'application/pdf',
+      },
+    ],
+  });
+
+  return {
+    messageId: info.messageId,
+    accepted: info.accepted,
+    rejected: info.rejected,
+    destino,
+  };
+}
+
+/**
+ * Envía todas las boletas firmadas en estado LISTO_ENVIO de una planilla (o todas).
+ */
+export async function enviarLoteCorreoPlanilla({
+  planillaId = null,
+  limite = 50,
+  usuarioId = null,
+  ipOrigen = null,
+} = {}) {
+  const params = [];
+  let sql = `
+    SELECT
+      b.id,
+      b.planilla_id,
+      b.trabajador_codigo,
+      b.nombre_archivo_pdf,
+      b.ruta_pdf_firmado,
+      b.hash_sha256_firmado,
+      COALESCE(b.correo_destino, t.correo) AS correo_objetivo,
+      t.dni,
+      t.nombres,
+      p.anio,
+      p.mes
+    FROM boletas b
+    INNER JOIN trabajadores t ON t.codigo = b.trabajador_codigo
+    INNER JOIN planillas p ON p.id = b.planilla_id
+    WHERE b.firmado_digitalmente = TRUE
+      AND b.estado_entrega = 'LISTO_ENVIO'
+  `;
+
+  if (planillaId !== null && planillaId !== undefined) {
+    params.push(Number(planillaId));
+    sql += ` AND b.planilla_id = $${params.length}`;
+  }
+
+  sql += ` ORDER BY b.id ASC`;
+
+  if (limite) {
+    params.push(Number(limite));
+    sql += ` LIMIT $${params.length}`;
+  }
+
+  const pendientesRes = await pool.query(sql, params);
+  const pendientes = pendientesRes.rows;
+
+  const resultado = {
+    totalEvaluadas: pendientes.length,
+    enviados: [],
+    errores: [],
+  };
+
+  const planillasAfectadas = new Set();
+
+  for (const boleta of pendientes) {
+    planillasAfectadas.add(boleta.planilla_id);
+
+    if (!boleta.correo_objetivo || !String(boleta.correo_objetivo).includes('@')) {
+      const msg = 'Sin correo electrónico válido registrado para envío.';
+      await pool.query(
+        `
+        UPDATE boletas
+        SET estado_entrega = 'ERROR_CORREO', mensaje_error = $2
+        WHERE id = $1
+        `,
+        [boleta.id, msg]
+      );
+      await pool.query(
+        `
+        INSERT INTO auditoria_entregas (boleta_id, accion, detalle, usuario_id, ip_origen)
+        VALUES ($1, 'ERROR_CORREO', $2, $3, $4)
+        `,
+        [boleta.id, `${msg} (${boleta.dni} - ${boleta.nombres})`, usuarioId, ipOrigen]
+      );
+      resultado.errores.push({
+        boletaId: boleta.id,
+        dni: boleta.dni,
+        motivo: msg,
+      });
+      continue;
+    }
+
+    try {
+      const envioInfo = await enviarCorreoBoleta(boleta, { esReenvio: false });
+
+      await pool.query(
+        `
+        UPDATE boletas
+        SET
+          estado_entrega = 'ENVIADO_CORREO',
+          correo_destino = $2,
+          enviado_en = NOW(),
+          mensaje_error = NULL
+        WHERE id = $1
+        `,
+        [boleta.id, boleta.correo_objetivo]
+      );
+
+      await pool.query(
+        `
+        INSERT INTO auditoria_entregas (boleta_id, accion, detalle, usuario_id, ip_origen)
+        VALUES ($1, 'CORREO_ENVIADO', $2, $3, $4)
+        `,
+        [
+          boleta.id,
+          `Enviado a ${boleta.correo_objetivo} (msgId=${envioInfo.messageId || 'ok'})`,
+          usuarioId,
+          ipOrigen,
+        ]
+      );
+
+      resultado.enviados.push({
+        boletaId: boleta.id,
+        dni: boleta.dni,
+        destino: boleta.correo_objetivo,
+      });
+    } catch (err) {
+      const detalleError = err?.message || 'Error desconocido al enviar correo';
+      await pool.query(
+        `
+        UPDATE boletas
+        SET estado_entrega = 'ERROR_CORREO', mensaje_error = $2
+        WHERE id = $1
+        `,
+        [boleta.id, detalleError.slice(0, 500)]
+      );
+
+      await pool.query(
+        `
+        INSERT INTO auditoria_entregas (boleta_id, accion, detalle, usuario_id, ip_origen)
+        VALUES ($1, 'ERROR_CORREO', $2, $3, $4)
+        `,
+        [boleta.id, `Fallo envío a ${boleta.correo_objetivo}: ${detalleError}`, usuarioId, ipOrigen]
+      );
+
+      resultado.errores.push({
+        boletaId: boleta.id,
+        dni: boleta.dni,
+        destino: boleta.correo_objetivo,
+        motivo: detalleError,
+      });
+    }
+  }
+
+  for (const pId of planillasAfectadas) {
+    const estadoPlanRes = await pool.query(
+      `
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE estado_entrega IN ('ENVIADO_CORREO', 'ENTREGADO_VENTANILLA'))::int AS distribuidas
+      FROM boletas
+      WHERE planilla_id = $1
+      `,
+      [pId]
+    );
+    const { total, distribuidas } = estadoPlanRes.rows[0];
+    if (total > 0 && distribuidas === total) {
+      await pool.query(
+        `UPDATE planillas SET estado = 'DISTRIBUIDO' WHERE id = $1 AND estado NOT IN ('ANULADA')`,
+        [pId]
+      );
+    }
+  }
+
+  return resultado;
+}
