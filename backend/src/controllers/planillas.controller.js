@@ -40,10 +40,19 @@ export async function listarPlanillas(req, res) {
 
     const whereClause = condiciones.length ? `WHERE ${condiciones.join(' AND ')}` : '';
     const { rows } = await pool.query(
-      `SELECT p.*, g.nombre AS grupo_nombre
+      `SELECT
+         p.*,
+         g.nombre AS grupo_nombre,
+         COUNT(b.id)::int AS total_boletas,
+         COUNT(b.id) FILTER (
+           WHERE COALESCE(b.firmado_digitalmente, FALSE) = FALSE
+             AND COALESCE(b.estado_entrega, 'PENDIENTE_FIRMA') = 'PENDIENTE_FIRMA'
+         )::int AS pendientes_firma
        FROM public.planillas p
        LEFT JOIN public.grupos_laborales g ON g.id = p.grupo_id
+       LEFT JOIN public.boletas b ON b.planilla_id = p.id
        ${whereClause}
+       GROUP BY p.id, g.nombre
        ORDER BY p.anio DESC, p.mes DESC, p.id DESC`,
       params
     );
@@ -211,5 +220,44 @@ export async function actualizarEstadoPlanilla(req, res) {
     return res.json({ ok: true, planilla: rows[0] });
   } catch (error) {
     return res.status(500).json({ ok: false, error: error.message });
+  }
+}
+
+export async function descargarZipPlanilla(req, res) {
+  try {
+    const planillaId = parsearIdPositivo(req.params.id);
+    if (!planillaId) {
+      return res.status(400).json({ ok: false, error: 'ID de planilla no válido' });
+    }
+
+    const { rows } = await pool.query(
+      'SELECT id, anio, mes FROM public.planillas WHERE id = $1',
+      [planillaId]
+    );
+
+    if (!rows.length) {
+      return res.status(404).json({ ok: false, error: 'Planilla no encontrada' });
+    }
+
+    const { anio, mes } = rows[0];
+    const mm = String(mes).padStart(2, '0');
+    const carpetaSinFirma = path.join(process.cwd(), 'storage', 'exports', 'sin_firma');
+    const nombreEsperado = `planilla_${planillaId}_${anio}_${mm}_sin_firma.zip`;
+    let rutaZip = path.join(carpetaSinFirma, nombreEsperado);
+
+    if (!fs.existsSync(rutaZip)) {
+      const creada = await exportarZipSinFirmaPlanilla({
+        planillaId,
+        soloPendientesFirma: true,
+        usuarioId: req.usuario?.id ?? null,
+        ipOrigen: req.ip ?? null,
+        carpetaSalida: carpetaSinFirma,
+      });
+      rutaZip = creada.rutaZip;
+    }
+
+    return res.download(rutaZip, path.basename(rutaZip));
+  } catch (error) {
+    return res.status(400).json({ ok: false, error: error.message });
   }
 }

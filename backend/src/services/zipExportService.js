@@ -1,13 +1,16 @@
 // backend/src/services/zipExportService.js
 import fs from 'fs';
 import path from 'path';
-import archiver from 'archiver';
+import { createRequire } from 'module';
 import { pool } from '../config/db.js';
+
+const require = createRequire(import.meta.url);
+const { ZipArchive } = require('archiver');
 
 function escribirZipEnDisco(archivos, rutaSalidaZip) {
   return new Promise((resolve, reject) => {
     const output = fs.createWriteStream(rutaSalidaZip);
-    const archive = archiver('zip', { zlib: { level: 9 } });
+    const archive = new ZipArchive({ zlib: { level: 9 } });
 
     let settled = false;
     const fail = (err) => {

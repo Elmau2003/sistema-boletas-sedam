@@ -6,6 +6,7 @@ import {
   obtenerPlanilla,
   importarPlanillaXls,
   exportarZipPlanilla,
+  descargarZipPlanilla,
   actualizarEstadoPlanilla,
 } from '../controllers/planillas.controller.js';
 import { verificarToken, permitirRoles } from '../middlewares/auth.js';
@@ -33,6 +34,13 @@ router.patch(
   verificarToken,
   permitirRoles('ADMIN', 'OPERADOR'),
   actualizarEstadoPlanilla
+);
+
+router.get(
+  '/:id/descargar-zip',
+  verificarToken,
+  permitirRoles('ADMIN', 'OPERADOR'),
+  descargarZipPlanilla
 );
 
 export default router;
