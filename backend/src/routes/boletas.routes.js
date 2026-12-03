@@ -4,6 +4,7 @@ import multer from 'multer';
 import {
   listarBoletas,
   obtenerBoleta,
+  verPdfBoleta,
   importarFirmasZip,
   enviarCorreoLote,
   listarVentanilla,
@@ -19,6 +20,7 @@ const upload = multer({ storage: multer.memoryStorage() });
 router.get('/', verificarToken, listarBoletas);
 router.get('/ventanilla', verificarToken, permitirRoles('ADMIN', 'OPERADOR', 'VENTANILLA'), listarVentanilla);
 router.get('/enviadas', verificarToken, permitirRoles('ADMIN', 'OPERADOR', 'VENTANILLA'), listarEnviadas);
+router.get('/:id/pdf', verificarToken, permitirRoles('ADMIN', 'OPERADOR', 'VENTANILLA'), verPdfBoleta);
 router.get('/:id', verificarToken, obtenerBoleta);
 
 router.post(

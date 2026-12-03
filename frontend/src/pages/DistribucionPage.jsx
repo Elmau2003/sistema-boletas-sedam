@@ -10,6 +10,9 @@ import {
   Search,
   UserCheck,
   Sparkles,
+  Eye,
+  Printer,
+  RotateCcw,
 } from 'lucide-react';
 import { listarPlanillas } from '../api/planillas.api';
 import {
@@ -17,6 +20,8 @@ import {
   entregarBoletaVentanilla,
   listarBoletasEnviadas,
   listarBoletasVentanilla,
+  obtenerPdfBoletaBlob,
+  reenviarBoleta,
 } from '../api/boletas.api';
 import { Modal } from '../components/ui/Modal';
 
@@ -32,6 +37,17 @@ const STEPS = [
   { num: 4, title: 'Enviar / Entregar', desc: 'Correo o ventanilla' },
 ];
 
+function normalizarBoletas(rows = []) {
+  return rows.map((b, idx) => {
+    const idReal = b?.id ?? b?.boleta_id ?? b?.boletaId ?? b?.id_boleta ?? null;
+    return {
+      ...b,
+      _id: idReal,
+      _rowKey: idReal !== null && idReal !== undefined ? `boleta-${idReal}` : `row-${idx}`,
+    };
+  });
+}
+
 export function DistribucionPage() {
   const [planillas, setPlanillas] = useState([]);
   const [planillaSeleccionada, setPlanillaSeleccionada] = useState('');
@@ -45,10 +61,26 @@ export function DistribucionPage() {
   const [loading, setLoading] = useState(false);
   const [sendingBatch, setSendingBatch] = useState(false);
   const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
+
   const [entregaModal, setEntregaModal] = useState(null);
   const [entregandoId, setEntregandoId] = useState(null);
+
+  const [reenvioModal, setReenvioModal] = useState(null);
+  const [reenviandoId, setReenviandoId] = useState(null);
+
+  const [visorPdf, setVisorPdf] = useState(null); // { url, titulo, boleta }
+  const [cargandoPdfId, setCargandoPdfId] = useState(null);
+
   const [resumenCorreoModal, setResumenCorreoModal] = useState(null);
   const [alert, setAlert] = useState(null);
+
+  useEffect(() => {
+    return () => {
+      if (visorPdf?.url) {
+        window.URL.revokeObjectURL(visorPdf.url);
+      }
+    };
+  }, [visorPdf?.url]);
 
   const cargarTodo = async (planillaIdActual = planillaSeleccionada) => {
     setLoading(true);
@@ -71,16 +103,18 @@ export function DistribucionPage() {
 
       if (resVent.status === 'fulfilled') {
         const vVal = resVent.value;
-        setBoletasVentanilla(
-          Array.isArray(vVal) ? vVal : vVal?.boletas || vVal?.ventanilla || vVal?.data || []
-        );
+        const vRows = Array.isArray(vVal)
+          ? vVal
+          : vVal?.boletas || vVal?.ventanilla || vVal?.data || [];
+        setBoletasVentanilla(normalizarBoletas(vRows));
       }
 
       if (resEnv.status === 'fulfilled') {
         const eVal = resEnv.value;
-        setBoletasEnviadas(
-          Array.isArray(eVal) ? eVal : eVal?.boletas || eVal?.enviadas || eVal?.data || []
-        );
+        const eRows = Array.isArray(eVal)
+          ? eVal
+          : eVal?.boletas || eVal?.enviadas || eVal?.data || [];
+        setBoletasEnviadas(normalizarBoletas(eRows));
       }
     } finally {
       setLoading(false);
@@ -116,6 +150,40 @@ export function DistribucionPage() {
       return texto.includes(q);
     });
   }, [subTab, boletasVentanilla, boletasEnviadas, busqueda]);
+
+  const handleVerBoleta = async (boleta) => {
+    const boletaId = boleta?._id ?? boleta?.id;
+    setCargandoPdfId(boletaId || 'loading');
+    setAlert(null);
+
+    try {
+      const blob = await obtenerPdfBoletaBlob(boleta);
+      if (visorPdf?.url) {
+        window.URL.revokeObjectURL(visorPdf.url);
+      }
+      const url = window.URL.createObjectURL(blob);
+      const nombre = boleta?.nombres || boleta?.trabajador_nombre || `Boleta #${boletaId}`;
+      setVisorPdf({
+        url,
+        titulo: `${nombre} — ${boleta?.nombre_archivo_pdf || 'Boleta PDF'}`,
+        boleta,
+      });
+    } catch (err) {
+      setAlert({ type: 'error', text: err.message });
+    } finally {
+      setCargandoPdfId(null);
+    }
+  };
+
+  const handleImprimirVisor = () => {
+    const iframe = document.getElementById('visor-boleta-iframe');
+    if (iframe?.contentWindow) {
+      iframe.contentWindow.focus();
+      iframe.contentWindow.print();
+    } else if (visorPdf?.url) {
+      window.open(visorPdf.url, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   const handleConfirmarEnvioLote = async () => {
     if (!planillaSeleccionada) {
@@ -161,8 +229,15 @@ export function DistribucionPage() {
   };
 
   const handleConfirmarEntregaVentanilla = async () => {
-    if (!entregaModal) return;
-    const boletaId = entregaModal.id;
+    const boletaId = entregaModal?._id ?? entregaModal?.id;
+    if (!boletaId) {
+      setAlert({
+        type: 'error',
+        text: 'No se encontró el identificador de la boleta en la respuesta del servidor.',
+      });
+      return;
+    }
+
     setEntregandoId(boletaId);
     setAlert(null);
 
@@ -173,13 +248,41 @@ export function DistribucionPage() {
       setEntregaModal(null);
       setAlert({
         type: 'success',
-        text: `Entrega registrada para ${entregaModal.nombres || entregaModal.trabajador_nombre || `Boleta #${boletaId}`}.`,
+        text: `Entrega registrada para ${
+          entregaModal.nombres || entregaModal.trabajador_nombre || `Boleta #${boletaId}`
+        }.`,
       });
       await cargarTodo(planillaSeleccionada);
     } catch (err) {
       setAlert({ type: 'error', text: err.message });
     } finally {
       setEntregandoId(null);
+    }
+  };
+
+  const handleConfirmarReenvio = async () => {
+    const boletaId = reenvioModal?._id ?? reenvioModal?.id;
+    if (!boletaId) return;
+
+    setReenviandoId(boletaId);
+    setAlert(null);
+
+    try {
+      await reenviarBoleta(boletaId, {
+        canal: reenvioModal.canal || 'CORREO',
+        observacion: reenvioModal.observacion?.trim() || 'Reenvío / nueva entrega solicitada',
+      });
+      const nombre = reenvioModal.nombres || reenvioModal.trabajador_nombre || `Boleta #${boletaId}`;
+      setReenvioModal(null);
+      setAlert({
+        type: 'success',
+        text: `Acción de reenvío/entrega procesada para ${nombre}.`,
+      });
+      await cargarTodo(planillaSeleccionada);
+    } catch (err) {
+      setAlert({ type: 'error', text: err.message });
+    } finally {
+      setReenviandoId(null);
     }
   };
 
@@ -268,7 +371,9 @@ export function DistribucionPage() {
             <Mail className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-slate-900">4. Envío masivo por correo electrónico</h2>
+            <h2 className="text-base font-semibold text-slate-900">
+              4. Envío masivo por correo electrónico
+            </h2>
             <p className="text-xs text-slate-500">
               Selecciona la planilla y envía las boletas firmadas asignadas a correo.
             </p>
@@ -391,9 +496,7 @@ export function DistribucionPage() {
                   <th className="px-6 py-3.5">Trabajador</th>
                   <th className="px-6 py-3.5">DNI / Código</th>
                   <th className="px-6 py-3.5">Estado</th>
-                  {subTab === 'ventanilla' && (
-                    <th className="px-6 py-3.5 text-right">Acción</th>
-                  )}
+                  <th className="px-6 py-3.5 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -407,7 +510,7 @@ export function DistribucionPage() {
                     (subTab === 'enviadas' ? 'ENTREGADA' : 'VENTANILLA');
 
                   return (
-                    <tr key={b.id} className="hover:bg-slate-50/70 transition">
+                    <tr key={b._rowKey} className="hover:bg-slate-50/70 transition">
                       <td className="px-6 py-4 font-semibold text-slate-900">{nombre}</td>
                       <td className="px-6 py-4 text-slate-600">
                         {dni}{' '}
@@ -426,25 +529,54 @@ export function DistribucionPage() {
                           {estado}
                         </span>
                       </td>
-                      {subTab === 'ventanilla' && (
-                        <td className="px-6 py-4 text-right">
+                      <td className="px-6 py-4 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-2">
                           <button
                             type="button"
-                            disabled={entregandoId === b.id}
-                            onClick={() =>
-                              setEntregaModal({
-                                ...b,
-                                nombres: nombre,
-                                observacion: 'Entregado en ventanilla',
-                              })
-                            }
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition"
+                            disabled={cargandoPdfId === (b._id ?? 'loading')}
+                            onClick={() => handleVerBoleta(b)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 transition"
                           >
-                            <UserCheck className="h-3.5 w-3.5" />
-                            {entregandoId === b.id ? 'Registrando...' : 'Registrar entrega'}
+                            <Eye className="h-3.5 w-3.5 text-sky-600" />
+                            {cargandoPdfId === b._id ? 'Abriendo...' : 'Ver / Imprimir'}
                           </button>
-                        </td>
-                      )}
+
+                          {subTab === 'ventanilla' ? (
+                            <button
+                              type="button"
+                              disabled={!b._id || entregandoId === b._id}
+                              onClick={() =>
+                                setEntregaModal({
+                                  ...b,
+                                  nombres: nombre,
+                                  observacion: 'Entregado en ventanilla',
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition"
+                            >
+                              <UserCheck className="h-3.5 w-3.5" />
+                              {entregandoId === b._id ? 'Registrando...' : 'Registrar entrega'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!b._id || reenviandoId === b._id}
+                              onClick={() =>
+                                setReenvioModal({
+                                  ...b,
+                                  nombres: nombre,
+                                  canal: b.canal_asignado === 'VENTANILLA' ? 'VENTANILLA' : 'CORREO',
+                                  observacion: 'Reenvío / nueva entrega',
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50 transition"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              {reenviandoId === b._id ? 'Procesando...' : 'Reenviar / Entregar'}
+                            </button>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
@@ -453,6 +585,51 @@ export function DistribucionPage() {
           </div>
         )}
       </div>
+
+      {/* Modal visor / impresión de boleta PDF */}
+      <Modal
+        open={Boolean(visorPdf)}
+        onClose={() => {
+          if (visorPdf?.url) window.URL.revokeObjectURL(visorPdf.url);
+          setVisorPdf(null);
+        }}
+        title="Vista previa de boleta PDF"
+        subtitle={visorPdf?.titulo}
+      >
+        {visorPdf && (
+          <div className="space-y-4">
+            <div className="h-[65vh] w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+              <iframe
+                id="visor-boleta-iframe"
+                src={visorPdf.url}
+                title={visorPdf.titulo}
+                className="h-full w-full"
+              />
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleImprimirVisor}
+                className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700"
+              >
+                <Printer className="h-4 w-4" />
+                Imprimir boleta
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (visorPdf?.url) window.URL.revokeObjectURL(visorPdf.url);
+                  setVisorPdf(null);
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Modal de confirmación de envío masivo */}
       <Modal
@@ -542,18 +719,29 @@ export function DistribucionPage() {
         open={Boolean(entregaModal)}
         onClose={() => setEntregaModal(null)}
         title="Confirmar entrega en ventanilla"
-        subtitle="Verifica el trabajador y registra la entrega presencial."
+        subtitle="Verifica el trabajador, revisa o imprime la boleta y registra la entrega."
       >
         {entregaModal && (
           <div className="space-y-4 text-sm">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1">
-              <div className="flex items-center gap-2 font-semibold text-slate-900">
-                <Sparkles className="h-4 w-4 text-sky-600" />
-                <span>{entregaModal.nombres}</span>
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 font-semibold text-slate-900">
+                  <Sparkles className="h-4 w-4 text-sky-600" />
+                  <span>{entregaModal.nombres}</span>
+                </div>
+                <div className="text-xs text-slate-600">
+                  DNI: <strong>{entregaModal.dni || '—'}</strong>
+                </div>
               </div>
-              <div className="text-xs text-slate-600">
-                DNI: <strong>{entregaModal.dni || '—'}</strong>
-              </div>
+
+              <button
+                type="button"
+                onClick={() => handleVerBoleta(entregaModal)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+              >
+                <Printer className="h-3.5 w-3.5 text-sky-600" />
+                Ver / Imprimir
+              </button>
             </div>
 
             <div>
@@ -580,12 +768,84 @@ export function DistribucionPage() {
               </button>
               <button
                 type="button"
-                disabled={entregandoId === entregaModal.id}
+                disabled={entregandoId === (entregaModal._id ?? entregaModal.id)}
                 onClick={handleConfirmarEntregaVentanilla}
                 className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 <UserCheck className="h-4 w-4" />
-                {entregandoId === entregaModal.id ? 'Registrando...' : 'Confirmar entrega'}
+                {entregandoId === (entregaModal._id ?? entregaModal.id)
+                  ? 'Registrando...'
+                  : 'Confirmar entrega'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal de reenvío o nueva entrega */}
+      <Modal
+        open={Boolean(reenvioModal)}
+        onClose={() => setReenvioModal(null)}
+        title="Reenviar o volver a entregar boleta"
+        subtitle="Selecciona el canal y registra el reenvío o nueva entrega."
+      >
+        {reenvioModal && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 space-y-1 text-sky-950">
+              <div className="font-semibold">{reenvioModal.nombres}</div>
+              <div className="text-xs text-sky-800">
+                DNI: <strong>{reenvioModal.dni || '—'}</strong>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Canal de atención
+              </label>
+              <select
+                value={reenvioModal.canal || 'CORREO'}
+                onChange={(e) =>
+                  setReenvioModal((prev) => ({ ...prev, canal: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 focus:border-sky-500 focus:outline-none"
+              >
+                <option value="CORREO">Reenviar por correo electrónico</option>
+                <option value="VENTANILLA">Volver a entregar en ventanilla</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Motivo / Observación
+              </label>
+              <input
+                type="text"
+                value={reenvioModal.observacion || ''}
+                onChange={(e) =>
+                  setReenvioModal((prev) => ({ ...prev, observacion: e.target.value }))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setReenvioModal(null)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={reenviandoId === (reenvioModal._id ?? reenvioModal.id)}
+                onClick={handleConfirmarReenvio}
+                className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+              >
+                <RotateCcw className="h-4 w-4" />
+                {reenviandoId === (reenvioModal._id ?? reenvioModal.id)
+                  ? 'Procesando...'
+                  : 'Confirmar reenvío'}
               </button>
             </div>
           </div>

@@ -1,4 +1,6 @@
 // src/controllers/boletas.controller.js
+import fs from 'fs';
+import path from 'path';
 import { pool } from '../config/db.js';
 import {
   listarBoletasVentanilla,
@@ -92,6 +94,50 @@ export async function obtenerBoleta(req, res) {
       boleta: rows[0],
       auditoria: auditoriaRes.rows,
     });
+  } catch (error) {
+    return res.status(500).json({ ok: false, error: error.message });
+  }
+}
+
+export async function verPdfBoleta(req, res) {
+  try {
+    const boletaId = parsearIdPositivo(req.params.id);
+    if (!boletaId) {
+      return res.status(400).json({ ok: false, error: 'ID de boleta no válido' });
+    }
+
+    const { rows } = await pool.query(
+      `SELECT id, nombre_archivo_pdf, ruta_pdf_firmado, ruta_pdf_generado
+       FROM public.boletas
+       WHERE id = $1`,
+      [boletaId]
+    );
+
+    if (!rows.length) {
+      return res.status(404).json({ ok: false, error: 'Boleta no encontrada' });
+    }
+
+    const { nombre_archivo_pdf, ruta_pdf_firmado, ruta_pdf_generado } = rows[0];
+    const candidato = ruta_pdf_firmado || ruta_pdf_generado;
+
+    if (!candidato) {
+      return res.status(404).json({ ok: false, error: 'La boleta no tiene archivo PDF asociado' });
+    }
+
+    const rutaResuelta = path.isAbsolute(candidato)
+      ? candidato
+      : path.join(process.cwd(), candidato);
+
+    if (!fs.existsSync(rutaResuelta)) {
+      return res.status(404).json({ ok: false, error: 'No se encontró el archivo PDF en disco' });
+    }
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${path.basename(nombre_archivo_pdf || rutaResuelta)}"`
+    );
+    return res.sendFile(rutaResuelta);
   } catch (error) {
     return res.status(500).json({ ok: false, error: error.message });
   }
@@ -220,7 +266,7 @@ export async function reenviarBoletaController(req, res) {
     const resultado = await reenviarBoleta({
       boletaId,
       correoDestinoOverride: req.body?.correoDestino ?? req.body?.correo_destino ?? null,
-      motivo: req.body?.motivo ?? null,
+      motivo: req.body?.motivo ?? req.body?.observacion ?? null,
       usuarioId: req.usuario?.id ?? null,
       ipOrigen: req.ip ?? null,
     });
