@@ -5,6 +5,7 @@ import { AppLayout } from './components/layout/AppLayout';
 import { PlanillasPage } from './pages/PlanillasPage';
 import { FirmasPage } from './pages/FirmasPage';
 import { DistribucionPage } from './pages/DistribucionPage';
+import { TrabajadoresPage } from './pages/TrabajadoresPage';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('planillas');
@@ -19,6 +20,7 @@ export default function App() {
           <FirmasPage onIrADistribucion={() => setActiveTab('distribucion')} />
         )}
         {activeTab === 'distribucion' && <DistribucionPage />}
+        {activeTab === 'trabajadores' && <TrabajadoresPage />}
       </AppLayout>
     </AuthProvider>
   );

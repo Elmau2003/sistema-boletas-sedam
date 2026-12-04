@@ -83,7 +83,6 @@ export async function enviarCorreoBoleta(boleta, { esReenvio = false, motivo = n
     '',
     `Adjuntamos su boleta de pago firmada digitalmente correspondiente a ${periodoTexto}.`,
     boleta.dni ? `DNI: ${boleta.dni}` : null,
-    boleta.hash_sha256_firmado ? `Hash SHA-256 (PDF firmado): ${boleta.hash_sha256_firmado}` : null,
     esReenvio && motivo ? `Motivo del reenvío: ${motivo}` : null,
     '',
     'E.P.S. SEDAM Huancayo - Área de Planillas / Recursos Humanos.',

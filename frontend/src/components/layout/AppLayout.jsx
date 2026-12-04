@@ -4,6 +4,7 @@ import {
   FileSpreadsheet,
   FileCheck2,
   Send,
+  Users,
   KeyRound,
   AlertTriangle,
   Menu,
@@ -35,6 +36,13 @@ const NAV_ITEMS = [
     sublabel: 'Envío masivo y entregas',
     step: 'Paso 4',
     icon: Send,
+  },
+  {
+    id: 'trabajadores',
+    label: 'Trabajadores',
+    sublabel: 'Correos y envío digital',
+    step: 'Padrón',
+    icon: Users,
   },
 ];
 

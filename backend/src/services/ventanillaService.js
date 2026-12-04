@@ -63,7 +63,7 @@ export async function listarBoletasVentanilla({
       b.entregado_por,
       b.entregado_presencial_en,
       b.enviado_en,
-      b.correo_destino
+      COALESCE(NULLIF(TRIM(t.correo), ''), NULLIF(TRIM(b.correo_destino), '')) AS correo_destino
     FROM boletas b
     INNER JOIN trabajadores t ON t.codigo = b.trabajador_codigo
     INNER JOIN planillas p ON p.id = b.planilla_id
@@ -104,7 +104,7 @@ export async function listarBoletasEnviadas({
       t.dni ILIKE $${idx}
       OR t.codigo ILIKE $${idx}
       OR t.nombres ILIKE $${idx}
-      OR COALESCE(b.correo_destino, t.correo, '') ILIKE $${idx}
+      OR COALESCE(t.correo, b.correo_destino, '') ILIKE $${idx}
     )`);
   }
 
@@ -119,7 +119,7 @@ export async function listarBoletasEnviadas({
       t.nombres,
       b.canal_asignado,
       b.estado_entrega,
-      COALESCE(b.correo_destino, t.correo) AS correo_destino,
+      COALESCE(NULLIF(TRIM(t.correo), ''), NULLIF(TRIM(b.correo_destino), '')) AS correo_destino,
       b.enviado_en,
       b.entregado_por,
       b.entregado_presencial_en,
@@ -289,7 +289,11 @@ export async function reenviarBoleta({
         b.ruta_pdf_firmado,
         b.nombre_archivo_pdf,
         b.hash_sha256_firmado,
-        COALESCE($2, b.correo_destino, t.correo) AS correo_objetivo,
+        COALESCE(
+          NULLIF(TRIM($2), ''),
+          NULLIF(TRIM(t.correo), ''),
+          NULLIF(TRIM(b.correo_destino), '')
+        ) AS correo_objetivo,
         t.dni,
         t.nombres,
         p.anio,
