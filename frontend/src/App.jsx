@@ -6,6 +6,7 @@ import { PlanillasPage } from './pages/PlanillasPage';
 import { FirmasPage } from './pages/FirmasPage';
 import { DistribucionPage } from './pages/DistribucionPage';
 import { TrabajadoresPage } from './pages/TrabajadoresPage';
+import { AuditoriaPage } from './pages/AuditoriaPage';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('planillas');
@@ -21,6 +22,7 @@ export default function App() {
         )}
         {activeTab === 'distribucion' && <DistribucionPage />}
         {activeTab === 'trabajadores' && <TrabajadoresPage />}
+        {activeTab === 'auditoria' && <AuditoriaPage />}
       </AppLayout>
     </AuthProvider>
   );

@@ -1,4 +1,5 @@
 // src/routes/trabajadores.routes.js
+
 import { Router } from 'express';
 import {
   listarTrabajadores,

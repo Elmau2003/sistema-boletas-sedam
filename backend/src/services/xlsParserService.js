@@ -98,7 +98,7 @@ export function procesarArchivoBoletasXls(bufferArchivo) {
         costoCompleto: costoCodigo && areaNombre ? `${costoCodigo} - ${areaNombre}` : areaNombre,
         partida: limpiarTexto(fila.codpptal) || null,
         nivel: limpiarTexto(fila.desnivel),
-        grupoOcupacional: limpiarTexto(fila.desgrupo),
+        grupoOcupacional: limpiarTexto(fila.desocupa || fila.desgrupo),
         regimen: limpiarTexto(fila.desclase),
         fechaIngreso: formatearFechaExcel(fila.fingreso),
         fechaCese: formatearFechaExcel(fila.fcese),

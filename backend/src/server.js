@@ -11,6 +11,7 @@ import gruposRoutes from './routes/grupos.routes.js';
 import planillasRoutes from './routes/planillas.routes.js';
 import trabajadoresRoutes from './routes/trabajadores.routes.js';
 import boletasRoutes from './routes/boletas.routes.js';
+import auditoriaRoutes from './routes/auditoria.routes.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3005);
@@ -50,6 +51,7 @@ app.use('/api/grupos', gruposRoutes);
 app.use('/api/planillas', planillasRoutes);
 app.use('/api/trabajadores', trabajadoresRoutes);
 app.use('/api/boletas', boletasRoutes);
+app.use('/api/auditoria', auditoriaRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ ok: false, error: 'Ruta no encontrada.' });

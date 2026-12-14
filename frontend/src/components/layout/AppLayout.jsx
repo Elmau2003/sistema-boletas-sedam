@@ -5,6 +5,7 @@ import {
   FileCheck2,
   Send,
   Users,
+  ClipboardCheck,
   KeyRound,
   AlertTriangle,
   Menu,
@@ -43,6 +44,13 @@ const NAV_ITEMS = [
     sublabel: 'Correos y envío digital',
     step: 'Padrón',
     icon: Users,
+  },
+  {
+    id: 'auditoria',
+    label: 'Auditoría mensual',
+    sublabel: 'Control de boletas por régimen',
+    step: 'Control',
+    icon: ClipboardCheck,
   },
 ];
 
