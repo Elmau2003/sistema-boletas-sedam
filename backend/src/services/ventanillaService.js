@@ -1,4 +1,4 @@
-// backend/src/services/ventanillaService.js
+
 import fs from 'fs';
 import { pool } from '../config/db.js';
 import {
@@ -13,20 +13,22 @@ function esCorreoValido(correo) {
 }
 
 /**
- * Lista boletas para ventanilla (pendientes o ya entregadas).
+ * Lista boletas pendientes de entrega original en ventanilla.
  */
 export async function listarBoletasVentanilla({
   planillaId = null,
   soloPendientes = true,
   busqueda = '',
 } = {}) {
-  const condiciones = [`b.firmado_digitalmente = TRUE`];
+  const condiciones = ['b.firmado_digitalmente = TRUE'];
   const params = [];
 
   if (soloPendientes) {
     condiciones.push(`b.estado_entrega = 'PENDIENTE_VENTANILLA'`);
   } else {
-    condiciones.push(`b.estado_entrega IN ('PENDIENTE_VENTANILLA', 'ENTREGADO_VENTANILLA')`);
+    condiciones.push(
+      `b.estado_entrega IN ('PENDIENTE_VENTANILLA', 'ENTREGADO_VENTANILLA')`
+    );
   }
 
   if (planillaId !== null && planillaId !== undefined) {
@@ -34,7 +36,7 @@ export async function listarBoletasVentanilla({
     condiciones.push(`b.planilla_id = $${params.length}`);
   }
 
-  if (busqueda && String(busqueda).trim().length > 0) {
+  if (busqueda && String(busqueda).trim()) {
     params.push(`%${String(busqueda).trim()}%`);
     const idx = params.length;
     condiciones.push(`(
@@ -63,7 +65,10 @@ export async function listarBoletasVentanilla({
       b.entregado_por,
       b.entregado_presencial_en,
       b.enviado_en,
-      COALESCE(NULLIF(TRIM(t.correo), ''), NULLIF(TRIM(b.correo_destino), '')) AS correo_destino
+      COALESCE(
+        NULLIF(TRIM(t.correo), ''),
+        NULLIF(TRIM(b.correo_destino), '')
+      ) AS correo_destino
     FROM boletas b
     INNER JOIN trabajadores t ON t.codigo = b.trabajador_codigo
     INNER JOIN planillas p ON p.id = b.planilla_id
@@ -76,15 +81,22 @@ export async function listarBoletasVentanilla({
 }
 
 /**
- * Consulta boletas ya enviadas por correo o entregadas en ventanilla
- * para visualizar o volver a enviar / reentregar.
+ * Lista boletas distribuidas originalmente o mediante copias.
  */
 export async function listarBoletasEnviadas({
   planillaId = null,
-  canal = null, // 'CORREO' | 'VENTANILLA' | null
+  canal = null,
   busqueda = '',
 } = {}) {
-  const condiciones = [`b.estado_entrega IN ('ENVIADO_CORREO', 'ENTREGADO_VENTANILLA')`];
+  const condiciones = [
+    `b.estado_entrega IN (
+      'ENVIADO_CORREO',
+      'ENTREGADO_VENTANILLA',
+      'REENVIADO_CORREO',
+      'ENTREGADO_COPIA'
+    )`,
+  ];
+
   const params = [];
 
   if (planillaId !== null && planillaId !== undefined) {
@@ -97,7 +109,7 @@ export async function listarBoletasEnviadas({
     condiciones.push(`b.canal_asignado = $${params.length}`);
   }
 
-  if (busqueda && String(busqueda).trim().length > 0) {
+  if (busqueda && String(busqueda).trim()) {
     params.push(`%${String(busqueda).trim()}%`);
     const idx = params.length;
     condiciones.push(`(
@@ -117,39 +129,52 @@ export async function listarBoletasEnviadas({
       b.trabajador_codigo,
       t.dni,
       t.nombres,
+      t.correo AS trabajador_correo,
+      t.autorizo_envio_digital,
       b.canal_asignado,
       b.estado_entrega,
-      COALESCE(NULLIF(TRIM(t.correo), ''), NULLIF(TRIM(b.correo_destino), '')) AS correo_destino,
+      COALESCE(
+        NULLIF(TRIM(t.correo), ''),
+        NULLIF(TRIM(b.correo_destino), '')
+      ) AS correo_destino,
       b.enviado_en,
       b.entregado_por,
       b.entregado_presencial_en,
       b.ruta_pdf_firmado,
       b.hash_sha256_firmado,
+
       (
         SELECT MAX(a.registrado_en)
         FROM auditoria_entregas a
         WHERE a.boleta_id = b.id
-          AND a.accion = 'ENTREGADO_VENTANILLA'
+          AND a.accion IN (
+            'ENTREGADO_VENTANILLA',
+            'ENTREGA_COPIA_VENTANILLA'
+          )
       ) AS ultima_entrega_ventanilla_en,
+
       (
         SELECT COUNT(*)::int
         FROM auditoria_entregas a
         WHERE a.boleta_id = b.id
-          AND a.accion IN ('CORREO_ENVIADO', 'ENTREGADO_VENTANILLA')
+          AND a.accion IN (
+            'CORREO_ENVIADO',
+            'ENTREGADO_VENTANILLA',
+            'REENVIO_CORREO',
+            'ENTREGA_COPIA_VENTANILLA'
+          )
       ) AS total_entregas_o_envios
+
     FROM boletas b
     INNER JOIN trabajadores t ON t.codigo = b.trabajador_codigo
     INNER JOIN planillas p ON p.id = b.planilla_id
+
     WHERE ${condiciones.join(' AND ')}
-    ORDER BY COALESCE(
-      b.enviado_en,
-      b.entregado_presencial_en,
-      (
-        SELECT MAX(a.registrado_en)
-        FROM auditoria_entregas a
-        WHERE a.boleta_id = b.id
-          AND a.accion = 'ENTREGADO_VENTANILLA'
-      )
+
+    ORDER BY (
+      SELECT MAX(a.registrado_en)
+      FROM auditoria_entregas a
+      WHERE a.boleta_id = b.id
     ) DESC NULLS LAST, b.id ASC
   `;
 
@@ -158,7 +183,7 @@ export async function listarBoletasEnviadas({
 }
 
 /**
- * Registra la entrega en ventanilla de una boleta firmada.
+ * Registra la entrega original en ventanilla.
  */
 export async function registrarEntregaVentanilla({
   boletaId,
@@ -167,6 +192,7 @@ export async function registrarEntregaVentanilla({
   ipOrigen = null,
 }) {
   const idNum = Number(boletaId);
+
   if (!Number.isInteger(idNum) || idNum <= 0) {
     throw new Error(`boletaId inválido: ${boletaId}`);
   }
@@ -185,7 +211,6 @@ export async function registrarEntregaVentanilla({
         b.firmado_digitalmente,
         b.ruta_pdf_firmado,
         b.estado_entrega,
-        b.entregado_por,
         t.dni,
         t.nombres
       FROM boletas b
@@ -196,23 +221,34 @@ export async function registrarEntregaVentanilla({
       [idNum]
     );
 
-    if (bolRes.rows.length === 0) {
+    if (!bolRes.rows.length) {
       throw new Error(`No existe la boleta con id: ${boletaId}`);
     }
 
     const boleta = bolRes.rows[0];
-    if (!boleta.firmado_digitalmente || !boleta.ruta_pdf_firmado || !fs.existsSync(boleta.ruta_pdf_firmado)) {
-      throw new Error(`La boleta ${boleta.id} no tiene un PDF firmado válido en disco.`);
+
+    if (
+      !boleta.firmado_digitalmente ||
+      !boleta.ruta_pdf_firmado ||
+      !fs.existsSync(boleta.ruta_pdf_firmado)
+    ) {
+      throw new Error(
+        `La boleta ${boleta.id} no tiene un PDF firmado válido en disco.`
+      );
     }
 
-    const yaEntregada = boleta.estado_entrega === 'ENTREGADO_VENTANILLA';
-    const prefijo = yaEntregada ? 'REIMPRESION_VENTANILLA' : 'ENTREGA_VENTANILLA';
+    if (boleta.estado_entrega !== 'PENDIENTE_VENTANILLA') {
+      throw new Error(
+        'Esta boleta no está pendiente de su entrega original por ventanilla.'
+      );
+    }
 
     await client.query(
       `
       UPDATE boletas
       SET
         estado_entrega = 'ENTREGADO_VENTANILLA',
+        canal_asignado = 'VENTANILLA',
         entregado_por = COALESCE($2, entregado_por),
         entregado_presencial_en = NOW(),
         mensaje_error = NULL
@@ -223,20 +259,24 @@ export async function registrarEntregaVentanilla({
 
     await client.query(
       `
-      INSERT INTO auditoria_entregas (boleta_id, accion, detalle, usuario_id, ip_origen)
+      INSERT INTO auditoria_entregas
+        (boleta_id, accion, detalle, usuario_id, ip_origen)
       VALUES ($1, 'ENTREGADO_VENTANILLA', $2, $3, $4)
       `,
       [
         boleta.id,
         observacion
-          ? `${prefijo} (${boleta.dni} - ${boleta.nombres}): ${observacion}`
-          : `${prefijo} (${boleta.dni} - ${boleta.nombres})`,
+          ? `ENTREGA_ORIGINAL (${boleta.dni} - ${boleta.nombres}): ${observacion}`
+          : `ENTREGA_ORIGINAL (${boleta.dni} - ${boleta.nombres})`,
         usuarioId,
         ipOrigen,
       ]
     );
 
-    await actualizarEstadoPlanillaSiDistribuida(client, boleta.planilla_id);
+    await actualizarEstadoPlanillaSiDistribuida(
+      client,
+      boleta.planilla_id
+    );
 
     await client.query('COMMIT');
 
@@ -246,7 +286,6 @@ export async function registrarEntregaVentanilla({
       dni: boleta.dni,
       nombres: boleta.nombres,
       estadoEntrega: 'ENTREGADO_VENTANILLA',
-      esReimpresion: yaEntregada,
     };
   } catch (err) {
     await client.query('ROLLBACK');
@@ -257,19 +296,34 @@ export async function registrarEntregaVentanilla({
 }
 
 /**
- * Reenvía por correo o reentrega en ventanilla una boleta firmada.
+ * Registra una copia de una boleta previamente distribuida.
+ *
+ * CORREO:
+ * - exige autorización digital vigente;
+ * - utiliza exclusivamente el correo registrado del trabajador;
+ * - cambia el estado después del envío SMTP exitoso.
+ *
+ * VENTANILLA:
+ * - registra la entrega física de la copia;
+ * - no requiere afiliación al correo.
  */
 export async function reenviarBoleta({
   boletaId,
-  correoDestinoOverride = null,
+  canal,
   motivo = null,
   enviarFn = null,
   usuarioId = null,
   ipOrigen = null,
 }) {
   const idNum = Number(boletaId);
+  const canalNormalizado = String(canal || '').trim().toUpperCase();
+
   if (!Number.isInteger(idNum) || idNum <= 0) {
     throw new Error(`boletaId inválido: ${boletaId}`);
+  }
+
+  if (!['CORREO', 'VENTANILLA'].includes(canalNormalizado)) {
+    throw new Error('Debes seleccionar un canal válido: CORREO o VENTANILLA.');
   }
 
   const client = await pool.connect();
@@ -289,13 +343,11 @@ export async function reenviarBoleta({
         b.ruta_pdf_firmado,
         b.nombre_archivo_pdf,
         b.hash_sha256_firmado,
-        COALESCE(
-          NULLIF(TRIM($2), ''),
-          NULLIF(TRIM(t.correo), ''),
-          NULLIF(TRIM(b.correo_destino), '')
-        ) AS correo_objetivo,
+        b.correo_destino,
         t.dni,
         t.nombres,
+        t.correo AS trabajador_correo,
+        t.autorizo_envio_digital,
         p.anio,
         p.mes
       FROM boletas b
@@ -304,38 +356,79 @@ export async function reenviarBoleta({
       WHERE b.id = $1
       FOR UPDATE OF b
       `,
-      [idNum, correoDestinoOverride]
+      [idNum]
     );
 
-    if (bolRes.rows.length === 0) {
+    if (!bolRes.rows.length) {
       throw new Error(`No existe la boleta con id: ${boletaId}`);
     }
 
     const boleta = bolRes.rows[0];
-    if (!boleta.firmado_digitalmente || !boleta.ruta_pdf_firmado || !fs.existsSync(boleta.ruta_pdf_firmado)) {
-      throw new Error(`La boleta ${boleta.id} aún no tiene PDF firmado en disco.`);
+
+    const estadosDistribuidos = [
+      'ENVIADO_CORREO',
+      'ENTREGADO_VENTANILLA',
+      'REENVIADO_CORREO',
+      'ENTREGADO_COPIA',
+    ];
+
+    if (!estadosDistribuidos.includes(boleta.estado_entrega)) {
+      throw new Error(
+        'Solo puedes emitir copias de boletas que ya fueron distribuidas originalmente.'
+      );
     }
 
-    const destino = (boleta.correo_objetivo || '').trim();
-    const usarCorreo = boleta.canal_asignado === 'CORREO' || Boolean(correoDestinoOverride) || esCorreoValido(destino);
+    if (
+      !boleta.firmado_digitalmente ||
+      !boleta.ruta_pdf_firmado ||
+      !fs.existsSync(boleta.ruta_pdf_firmado)
+    ) {
+      throw new Error(
+        `La boleta ${boleta.id} no tiene un PDF firmado válido en disco.`
+      );
+    }
 
-    if (usarCorreo) {
+    const motivoTexto = String(motivo || '').trim();
+
+    // ---------------------------------------------
+    // COPIA POR CORREO
+    // ---------------------------------------------
+    if (canalNormalizado === 'CORREO') {
+      if (!boleta.autorizo_envio_digital) {
+        throw new Error(
+          'No se puede enviar la copia por correo: el trabajador no tiene autorización para el envío digital de boletas.'
+        );
+      }
+
+      const destino = String(boleta.trabajador_correo || '').trim();
+
       if (!esCorreoValido(destino)) {
-        throw new Error(`La boleta ${boleta.id} no tiene un correo destino válido para reenviar.`);
+        throw new Error(
+          'El trabajador tiene autorización digital, pero no tiene un correo electrónico válido registrado.'
+        );
       }
 
       const ejecutorEnvio =
         typeof enviarFn === 'function'
           ? enviarFn
-          : (b) => enviarCorreoBoleta(b, { esReenvio: true, motivo });
+          : (b) =>
+              enviarCorreoBoleta(b, {
+                esReenvio: true,
+                motivo: motivoTexto || 'Solicitud de copia',
+              });
 
-      await ejecutorEnvio({ ...boleta, correo_objetivo: destino });
+      await ejecutorEnvio({
+        ...boleta,
+        correo_objetivo: destino,
+      });
 
+      // El estado cambia únicamente si el envío SMTP fue exitoso.
       await client.query(
         `
         UPDATE boletas
         SET
-          estado_entrega = 'ENVIADO_CORREO',
+          estado_entrega = 'REENVIADO_CORREO',
+          canal_asignado = 'CORREO',
           correo_destino = $2,
           enviado_en = NOW(),
           mensaje_error = NULL
@@ -346,33 +439,45 @@ export async function reenviarBoleta({
 
       await client.query(
         `
-        INSERT INTO auditoria_entregas (boleta_id, accion, detalle, usuario_id, ip_origen)
-        VALUES ($1, 'CORREO_ENVIADO', $2, $3, $4)
+        INSERT INTO auditoria_entregas
+          (boleta_id, accion, detalle, usuario_id, ip_origen)
+        VALUES ($1, 'REENVIO_CORREO', $2, $3, $4)
         `,
         [
           boleta.id,
-          `REENVIO_CORREO a ${destino}${motivo ? ` | Motivo: ${motivo}` : ''}`,
+          `COPIA_REENVIADA_POR_CORREO a ${destino}. Periodo: ${boleta.mes}/${boleta.anio}. ${
+            motivoTexto ? `Motivo: ${motivoTexto}` : ''
+          }`,
           usuarioId,
           ipOrigen,
         ]
       );
 
-      await actualizarEstadoPlanillaSiDistribuida(client, boleta.planilla_id);
+      await actualizarEstadoPlanillaSiDistribuida(
+        client,
+        boleta.planilla_id
+      );
+
       await client.query('COMMIT');
 
       return {
         boletaId: boleta.id,
         canal: 'CORREO',
         correoDestino: destino,
-        estadoEntrega: 'ENVIADO_CORREO',
+        estadoAnterior: boleta.estado_entrega,
+        estadoEntrega: 'REENVIADO_CORREO',
       };
     }
 
+    // ---------------------------------------------
+    // COPIA FÍSICA POR VENTANILLA
+    // ---------------------------------------------
     await client.query(
       `
       UPDATE boletas
       SET
-        estado_entrega = 'ENTREGADO_VENTANILLA',
+        estado_entrega = 'ENTREGADO_COPIA',
+        canal_asignado = 'VENTANILLA',
         entregado_por = COALESCE($2, entregado_por),
         entregado_presencial_en = NOW(),
         mensaje_error = NULL
@@ -383,24 +488,32 @@ export async function reenviarBoleta({
 
     await client.query(
       `
-      INSERT INTO auditoria_entregas (boleta_id, accion, detalle, usuario_id, ip_origen)
-      VALUES ($1, 'ENTREGADO_VENTANILLA', $2, $3, $4)
+      INSERT INTO auditoria_entregas
+        (boleta_id, accion, detalle, usuario_id, ip_origen)
+      VALUES ($1, 'ENTREGA_COPIA_VENTANILLA', $2, $3, $4)
       `,
       [
         boleta.id,
-        `REIMPRESION_VENTANILLA para ${boleta.dni} - ${boleta.nombres}${motivo ? ` | Motivo: ${motivo}` : ''}`,
+        `COPIA_ENTREGADA_FISICAMENTE. Periodo: ${boleta.mes}/${boleta.anio}. DNI: ${boleta.dni}. Trabajador: ${boleta.nombres}. ${
+          motivoTexto ? `Motivo: ${motivoTexto}` : ''
+        }`,
         usuarioId,
         ipOrigen,
       ]
     );
 
-    await actualizarEstadoPlanillaSiDistribuida(client, boleta.planilla_id);
+    await actualizarEstadoPlanillaSiDistribuida(
+      client,
+      boleta.planilla_id
+    );
+
     await client.query('COMMIT');
 
     return {
       boletaId: boleta.id,
       canal: 'VENTANILLA',
-      estadoEntrega: 'ENTREGADO_VENTANILLA',
+      estadoAnterior: boleta.estado_entrega,
+      estadoEntrega: 'ENTREGADO_COPIA',
     };
   } catch (err) {
     await client.query('ROLLBACK');

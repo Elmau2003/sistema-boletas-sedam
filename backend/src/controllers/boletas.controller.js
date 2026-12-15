@@ -1,3 +1,4 @@
+
 // src/controllers/boletas.controller.js
 import fs from 'fs';
 import path from 'path';
@@ -256,23 +257,43 @@ export async function entregarVentanilla(req, res) {
   }
 }
 
+
 export async function reenviarBoletaController(req, res) {
   try {
     const boletaId = parsearIdPositivo(req.params.id);
+
     if (!boletaId) {
-      return res.status(400).json({ ok: false, error: 'ID de boleta no válido' });
+      return res.status(400).json({
+        ok: false,
+        error: 'ID de boleta no válido',
+      });
+    }
+
+    const canal = String(req.body?.canal || '').trim().toUpperCase();
+
+    if (!['CORREO', 'VENTANILLA'].includes(canal)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Debes seleccionar CORREO o VENTANILLA.',
+      });
     }
 
     const resultado = await reenviarBoleta({
       boletaId,
-      correoDestinoOverride: req.body?.correoDestino ?? req.body?.correo_destino ?? null,
+      canal,
       motivo: req.body?.motivo ?? req.body?.observacion ?? null,
       usuarioId: req.usuario?.id ?? null,
       ipOrigen: req.ip ?? null,
     });
 
-    return res.json({ ok: true, ...resultado });
+    return res.json({
+      ok: true,
+      ...resultado,
+    });
   } catch (error) {
-    return res.status(400).json({ ok: false, error: error.message });
+    return res.status(400).json({
+      ok: false,
+      error: error.message,
+    });
   }
 }

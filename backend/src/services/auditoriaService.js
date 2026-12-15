@@ -75,8 +75,8 @@ export async function obtenerAuditoriaMensual(anio, mes, usuario) {
       t.grupo_id,
       t.regimen AS regimen_trabajador,
       g.nombre AS grupo_nombre,
-      h.fecha_ingreso_hist,
-      h.fecha_cese_hist,
+      h.fecha_ingreso_hist::text AS fecha_ingreso_hist,
+      h.fecha_cese_hist::text AS fecha_cese_hist,
       COALESCE(
         bm.regimen_mes,
         h.regimen_hist,

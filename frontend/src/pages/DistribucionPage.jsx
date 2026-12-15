@@ -1,4 +1,4 @@
-// frontend/src/pages/DistribucionPage.jsx
+
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Send,
@@ -14,6 +14,7 @@ import {
   Printer,
   RotateCcw,
 } from 'lucide-react';
+
 import { listarPlanillas } from '../api/planillas.api';
 import {
   enviarCorreoLote,
@@ -23,11 +24,22 @@ import {
   obtenerPdfBoletaBlob,
   reenviarBoleta,
 } from '../api/boletas.api';
+
 import { Modal } from '../components/ui/Modal';
 
 const MESES = [
-  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
 ];
 
 const STEPS = [
@@ -39,13 +51,66 @@ const STEPS = [
 
 function normalizarBoletas(rows = []) {
   return rows.map((b, idx) => {
-    const idReal = b?.id ?? b?.boleta_id ?? b?.boletaId ?? b?.id_boleta ?? null;
+    const idReal =
+      b?.id ??
+      b?.boleta_id ??
+      b?.boletaId ??
+      b?.id_boleta ??
+      null;
+
     return {
       ...b,
       _id: idReal,
-      _rowKey: idReal !== null && idReal !== undefined ? `boleta-${idReal}` : `row-${idx}`,
+      _rowKey:
+        idReal !== null && idReal !== undefined
+          ? `boleta-${idReal}`
+          : `row-${idx}`,
     };
   });
+}
+
+function tieneAutorizacionCorreo(boleta) {
+  return (
+    boleta?.autorizo_envio_digital === true ||
+    boleta?.autorizo_envio_digital === 1 ||
+    boleta?.autorizo_envio_digital === 'true'
+  );
+}
+
+function tieneCorreoValido(boleta) {
+  const correo = String(
+    boleta?.trabajador_correo ||
+    boleta?.correo ||
+    boleta?.correo_destino ||
+    ''
+  ).trim();
+
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo);
+}
+
+function obtenerCorreo(boleta) {
+  return (
+    boleta?.trabajador_correo ||
+    boleta?.correo ||
+    boleta?.correo_destino ||
+    ''
+  );
+}
+
+function obtenerNombre(boleta) {
+  return (
+    boleta?.nombres ||
+    boleta?.trabajador_nombre ||
+    'Trabajador'
+  );
+}
+
+function obtenerEstado(boleta, subTab) {
+  return (
+    boleta?.estado_entrega ||
+    boleta?.estado ||
+    (subTab === 'enviadas' ? 'ENTREGADA' : 'VENTANILLA')
+  );
 }
 
 export function DistribucionPage() {
@@ -53,12 +118,13 @@ export function DistribucionPage() {
   const [planillaSeleccionada, setPlanillaSeleccionada] = useState('');
   const [limiteCorreo, setLimiteCorreo] = useState(50);
 
-  const [subTab, setSubTab] = useState('ventanilla'); // 'ventanilla' | 'enviadas'
+  const [subTab, setSubTab] = useState('ventanilla');
   const [boletasVentanilla, setBoletasVentanilla] = useState([]);
   const [boletasEnviadas, setBoletasEnviadas] = useState([]);
   const [busqueda, setBusqueda] = useState('');
 
   const [loading, setLoading] = useState(false);
+  const [erroresCarga, setErroresCarga] = useState([]);
   const [sendingBatch, setSendingBatch] = useState(false);
   const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
 
@@ -68,7 +134,7 @@ export function DistribucionPage() {
   const [reenvioModal, setReenvioModal] = useState(null);
   const [reenviandoId, setReenviandoId] = useState(null);
 
-  const [visorPdf, setVisorPdf] = useState(null); // { url, titulo, boleta }
+  const [visorPdf, setVisorPdf] = useState(null);
   const [cargandoPdfId, setCargandoPdfId] = useState(null);
 
   const [resumenCorreoModal, setResumenCorreoModal] = useState(null);
@@ -82,23 +148,45 @@ export function DistribucionPage() {
     };
   }, [visorPdf?.url]);
 
-  const cargarTodo = async (planillaIdActual = planillaSeleccionada) => {
+  // --------------------------------------------------
+  // CARGA DE INFORMACIÓN
+  // --------------------------------------------------
+
+  const cargarTodo = async (
+    planillaIdActual = planillaSeleccionada
+  ) => {
     setLoading(true);
+    setErroresCarga([]);
+
+    const params = planillaIdActual
+      ? { planilla_id: planillaIdActual }
+      : {};
+
     try {
-      const params = planillaIdActual ? { planillaId: planillaIdActual } : {};
-      const [resPlanillas, resVent, resEnv] = await Promise.allSettled([
-        listarPlanillas(),
-        listarBoletasVentanilla(params),
-        listarBoletasEnviadas(params),
-      ]);
+      const [resPlanillas, resVent, resEnv] =
+        await Promise.allSettled([
+          listarPlanillas(),
+          listarBoletasVentanilla(params),
+          listarBoletasEnviadas(params),
+        ]);
+
+      const errores = [];
 
       if (resPlanillas.status === 'fulfilled') {
         const pVal = resPlanillas.value;
-        const pRows = Array.isArray(pVal) ? pVal : pVal?.planillas || pVal?.data || [];
+        const pRows = Array.isArray(pVal)
+          ? pVal
+          : pVal?.planillas || pVal?.data || [];
+
         setPlanillas(pRows);
+
         if (pRows.length > 0 && !planillaIdActual) {
           setPlanillaSeleccionada(String(pRows[0].id));
         }
+      } else {
+        errores.push(
+          `Planillas: ${resPlanillas.reason?.message || 'No se pudieron cargar'}`
+        );
       }
 
       if (resVent.status === 'fulfilled') {
@@ -106,7 +194,12 @@ export function DistribucionPage() {
         const vRows = Array.isArray(vVal)
           ? vVal
           : vVal?.boletas || vVal?.ventanilla || vVal?.data || [];
+
         setBoletasVentanilla(normalizarBoletas(vRows));
+      } else {
+        errores.push(
+          `Ventanilla: ${resVent.reason?.message || 'No se pudieron cargar'}`
+        );
       }
 
       if (resEnv.status === 'fulfilled') {
@@ -114,8 +207,15 @@ export function DistribucionPage() {
         const eRows = Array.isArray(eVal)
           ? eVal
           : eVal?.boletas || eVal?.enviadas || eVal?.data || [];
+
         setBoletasEnviadas(normalizarBoletas(eRows));
+      } else {
+        errores.push(
+          `Enviadas: ${resEnv.reason?.message || 'No se pudieron cargar'}`
+        );
       }
+
+      setErroresCarga(errores);
     } finally {
       setLoading(false);
     }
@@ -126,14 +226,23 @@ export function DistribucionPage() {
   }, [planillaSeleccionada]);
 
   const planillaActiva = useMemo(
-    () => planillas.find((p) => String(p.id) === String(planillaSeleccionada)) || null,
+    () =>
+      planillas.find(
+        (p) => String(p.id) === String(planillaSeleccionada)
+      ) || null,
     [planillas, planillaSeleccionada]
   );
 
   const listaVisible = useMemo(() => {
-    const origen = subTab === 'ventanilla' ? boletasVentanilla : boletasEnviadas;
+    const origen =
+      subTab === 'ventanilla'
+        ? boletasVentanilla
+        : boletasEnviadas;
+
     const q = busqueda.trim().toLowerCase();
+
     if (!q) return origen;
+
     return origen.filter((b) => {
       const texto = [
         b.dni,
@@ -143,51 +252,94 @@ export function DistribucionPage() {
         b.nombres,
         b.trabajador_nombre,
         b.nombre_archivo_pdf,
+        b.estado_entrega,
       ]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
+
       return texto.includes(q);
     });
-  }, [subTab, boletasVentanilla, boletasEnviadas, busqueda]);
+  }, [
+    subTab,
+    boletasVentanilla,
+    boletasEnviadas,
+    busqueda,
+  ]);
+
+  // --------------------------------------------------
+  // VISOR PDF
+  // --------------------------------------------------
 
   const handleVerBoleta = async (boleta) => {
     const boletaId = boleta?._id ?? boleta?.id;
+
     setCargandoPdfId(boletaId || 'loading');
     setAlert(null);
 
     try {
       const blob = await obtenerPdfBoletaBlob(boleta);
+
       if (visorPdf?.url) {
         window.URL.revokeObjectURL(visorPdf.url);
       }
+
       const url = window.URL.createObjectURL(blob);
-      const nombre = boleta?.nombres || boleta?.trabajador_nombre || `Boleta #${boletaId}`;
+      const nombre = obtenerNombre(boleta);
+
       setVisorPdf({
         url,
-        titulo: `${nombre} — ${boleta?.nombre_archivo_pdf || 'Boleta PDF'}`,
+        titulo: `${nombre} — ${
+          boleta?.nombre_archivo_pdf || 'Boleta PDF'
+        }`,
         boleta,
       });
     } catch (err) {
-      setAlert({ type: 'error', text: err.message });
+      setAlert({
+        type: 'error',
+        text: err.message || 'No se pudo abrir la boleta.',
+      });
     } finally {
       setCargandoPdfId(null);
     }
   };
 
+  const cerrarVisorPdf = () => {
+    if (visorPdf?.url) {
+      window.URL.revokeObjectURL(visorPdf.url);
+    }
+
+    setVisorPdf(null);
+  };
+
   const handleImprimirVisor = () => {
-    const iframe = document.getElementById('visor-boleta-iframe');
+    const iframe = document.getElementById(
+      'visor-boleta-iframe'
+    );
+
     if (iframe?.contentWindow) {
       iframe.contentWindow.focus();
       iframe.contentWindow.print();
     } else if (visorPdf?.url) {
-      window.open(visorPdf.url, '_blank', 'noopener,noreferrer');
+      window.open(
+        visorPdf.url,
+        '_blank',
+        'noopener,noreferrer'
+      );
     }
   };
 
+  // --------------------------------------------------
+  // ENVÍO MASIVO
+  // --------------------------------------------------
+
   const handleConfirmarEnvioLote = async () => {
     if (!planillaSeleccionada) {
-      setAlert({ type: 'error', text: 'Selecciona una planilla antes de enviar correos.' });
+      setAlert({
+        type: 'error',
+        text: 'Selecciona una planilla antes de enviar correos.',
+      });
+
       setConfirmBatchOpen(false);
       return;
     }
@@ -201,40 +353,77 @@ export function DistribucionPage() {
         limite: limiteCorreo,
       });
 
-      const detalle = res?.resultado || res?.resumen || res?.reporte || res?.data || res || {};
+      const detalle =
+        res?.resultado ||
+        res?.resumen ||
+        res?.reporte ||
+        res?.data ||
+        res ||
+        {};
+
       const enviadosCount = Array.isArray(detalle.enviados)
         ? detalle.enviados.length
-        : Number(detalle.enviados ?? detalle.exitosos ?? detalle.procesados ?? 0);
-      const fallidosCount = Array.isArray(detalle.fallidos)
-        ? detalle.fallidos.length
-        : Number(detalle.fallidos ?? detalle.erroresCount ?? detalle.sinCorreo ?? 0);
+        : Number(
+            detalle.enviados ??
+            detalle.exitosos ??
+            detalle.procesados ??
+            0
+          );
+
+      const erroresCount = Array.isArray(detalle.errores)
+        ? detalle.errores.length
+        : Array.isArray(detalle.fallidos)
+          ? detalle.fallidos.length
+          : Number(
+              detalle.erroresCount ??
+              detalle.fallidos ??
+              detalle.sinCorreo ??
+              0
+            );
 
       setConfirmBatchOpen(false);
+
       setResumenCorreoModal({
         enviados: enviadosCount,
-        fallidos: fallidosCount,
-        mensaje: res?.mensaje || res?.message || 'Envío de correos en lote ejecutado.',
+        fallidos: erroresCount,
+        mensaje:
+          res?.mensaje ||
+          res?.message ||
+          'Envío de correos en lote ejecutado.',
       });
+
       setAlert({
         type: 'success',
         text: 'Lote de correos procesado correctamente.',
       });
+
       await cargarTodo(planillaSeleccionada);
     } catch (err) {
       setConfirmBatchOpen(false);
-      setAlert({ type: 'error', text: err.message });
+
+      setAlert({
+        type: 'error',
+        text: err.message || 'No se pudo ejecutar el envío masivo.',
+      });
     } finally {
       setSendingBatch(false);
     }
   };
 
+  // --------------------------------------------------
+  // ENTREGA ORIGINAL EN VENTANILLA
+  // --------------------------------------------------
+
   const handleConfirmarEntregaVentanilla = async () => {
-    const boletaId = entregaModal?._id ?? entregaModal?.id;
+    const boletaId =
+      entregaModal?._id ?? entregaModal?.id;
+
     if (!boletaId) {
       setAlert({
         type: 'error',
-        text: 'No se encontró el identificador de la boleta en la respuesta del servidor.',
+        text: 'No se encontró el identificador de la boleta.',
       });
+
       return;
     }
 
@@ -243,57 +432,139 @@ export function DistribucionPage() {
 
     try {
       await entregarBoletaVentanilla(boletaId, {
-        observacion: entregaModal.observacion?.trim() || 'Entregado en ventanilla',
+        observacion:
+          entregaModal.observacion?.trim() ||
+          'Entregado en ventanilla',
       });
+
+      const nombre = obtenerNombre(entregaModal);
+
       setEntregaModal(null);
+
       setAlert({
         type: 'success',
-        text: `Entrega registrada para ${
-          entregaModal.nombres || entregaModal.trabajador_nombre || `Boleta #${boletaId}`
-        }.`,
+        text: `Entrega original registrada para ${nombre}.`,
       });
+
       await cargarTodo(planillaSeleccionada);
     } catch (err) {
-      setAlert({ type: 'error', text: err.message });
+      setAlert({
+        type: 'error',
+        text: err.message || 'No se pudo registrar la entrega.',
+      });
     } finally {
       setEntregandoId(null);
     }
   };
 
+  // --------------------------------------------------
+  // SOLICITUD DE COPIA
+  // --------------------------------------------------
+
+  const abrirModalCopia = (boleta) => {
+    const autorizado = tieneAutorizacionCorreo(boleta);
+    const correoValido = tieneCorreoValido(boleta);
+
+    // Se propone correo solo si está autorizado y tiene
+    // una dirección válida. En caso contrario, ventanilla.
+    const canalInicial =
+      autorizado && correoValido
+        ? 'CORREO'
+        : 'VENTANILLA';
+
+    setReenvioModal({
+      ...boleta,
+      nombres: obtenerNombre(boleta),
+      canal: canalInicial,
+      observacion: 'Solicitud de copia de boleta',
+    });
+  };
+
   const handleConfirmarReenvio = async () => {
-    const boletaId = reenvioModal?._id ?? reenvioModal?.id;
-    if (!boletaId) return;
+    const boletaId =
+      reenvioModal?._id ?? reenvioModal?.id;
+
+    if (!boletaId) {
+      setAlert({
+        type: 'error',
+        text: 'No se encontró el identificador de la boleta.',
+      });
+
+      return;
+    }
+
+    const canal = reenvioModal.canal || 'VENTANILLA';
+
+    // Validación adicional en frontend.
+    // La validación definitiva también debe existir en backend.
+    if (canal === 'CORREO') {
+      if (!tieneAutorizacionCorreo(reenvioModal)) {
+        setAlert({
+          type: 'error',
+          text: 'El trabajador no tiene autorización para recibir boletas por correo.',
+        });
+
+        return;
+      }
+
+      if (!tieneCorreoValido(reenvioModal)) {
+        setAlert({
+          type: 'error',
+          text: 'El trabajador no tiene un correo electrónico válido registrado.',
+        });
+
+        return;
+      }
+    }
 
     setReenviandoId(boletaId);
     setAlert(null);
 
     try {
       await reenviarBoleta(boletaId, {
-        canal: reenvioModal.canal || 'CORREO',
-        observacion: reenvioModal.observacion?.trim() || 'Reenvío / nueva entrega solicitada',
+        canal,
+        motivo:
+          reenvioModal.observacion?.trim() ||
+          'Solicitud de copia de boleta',
       });
-      const nombre = reenvioModal.nombres || reenvioModal.trabajador_nombre || `Boleta #${boletaId}`;
+
+      const nombre = obtenerNombre(reenvioModal);
+
       setReenvioModal(null);
+
       setAlert({
         type: 'success',
-        text: `Acción de reenvío/entrega procesada para ${nombre}.`,
+        text:
+          canal === 'CORREO'
+            ? `La copia fue enviada por correo a ${obtenerCorreo(reenvioModal)}.`
+            : `La entrega de la copia física fue registrada para ${nombre}.`,
       });
+
       await cargarTodo(planillaSeleccionada);
     } catch (err) {
-      setAlert({ type: 'error', text: err.message });
+      setAlert({
+        type: 'error',
+        text: err.message || 'No se pudo procesar la solicitud de copia.',
+      });
     } finally {
       setReenviandoId(null);
     }
   };
 
+  // --------------------------------------------------
+  // RENDER
+  // --------------------------------------------------
+
   return (
     <div className="space-y-6">
-      {/* Encabezado */}
+
+      {/* ENCABEZADO */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
             Distribución por Correo y Ventanilla
           </h1>
+
           <p className="mt-1 text-sm text-slate-500">
             Envía las boletas firmadas por correo electrónico o registra entregas presenciales.
           </p>
@@ -303,18 +574,23 @@ export function DistribucionPage() {
           type="button"
           onClick={() => cargarTodo(planillaSeleccionada)}
           disabled={loading}
-          className="inline-flex items-center justify-center gap-2 self-start rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 shadow-xs hover:bg-slate-50 disabled:opacity-60 transition"
+          className="inline-flex items-center justify-center gap-2 self-start rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:opacity-60"
         >
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw
+            className={`h-4 w-4 ${
+              loading ? 'animate-spin' : ''
+            }`}
+          />
           Actualizar estado
         </button>
       </div>
 
-      {/* Stepper */}
+      {/* STEPPER */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {STEPS.map((step) => {
           const isCurrent = step.num === 4;
           const isDone = step.num < 4;
+
           return (
             <div
               key={step.num}
@@ -322,8 +598,8 @@ export function DistribucionPage() {
                 isCurrent
                   ? 'border-sky-300 bg-sky-50/80 ring-1 ring-sky-200'
                   : isDone
-                  ? 'border-emerald-200/80 bg-emerald-50/40'
-                  : 'border-slate-200 bg-white opacity-80'
+                    ? 'border-emerald-200/80 bg-emerald-50/40'
+                    : 'border-slate-200 bg-white opacity-80'
               }`}
             >
               <div
@@ -331,22 +607,28 @@ export function DistribucionPage() {
                   isCurrent
                     ? 'bg-sky-600 text-white'
                     : isDone
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-100 text-slate-600'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-100 text-slate-600'
                 }`}
               >
                 {step.num}
               </div>
+
               <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-slate-900">{step.title}</div>
-                <div className="truncate text-xs text-slate-500">{step.desc}</div>
+                <div className="truncate text-sm font-semibold text-slate-900">
+                  {step.title}
+                </div>
+
+                <div className="truncate text-xs text-slate-500">
+                  {step.desc}
+                </div>
               </div>
             </div>
           );
         })}
       </div>
 
-      {/* Alerta */}
+      {/* ALERTAS */}
       {alert && (
         <div
           className={`flex items-start gap-3 rounded-2xl border p-4 text-sm ${
@@ -360,20 +642,38 @@ export function DistribucionPage() {
           ) : (
             <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
           )}
+
           <div className="flex-1">{alert.text}</div>
         </div>
       )}
 
-      {/* Tarjeta de envío masivo por correo */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-5">
+      {erroresCarga.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <div className="mb-2 flex items-center gap-2 font-semibold">
+            <AlertCircle className="h-4 w-4" />
+            Algunas listas no pudieron actualizarse
+          </div>
+
+          <ul className="list-inside list-disc space-y-1 text-xs">
+            {erroresCarga.map((error, index) => (
+              <li key={index}>{error}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* ENVÍO MASIVO */}
+      <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
         <div className="flex items-center gap-2.5 border-b border-slate-100 pb-4">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
             <Mail className="h-5 w-5" />
           </div>
+
           <div>
             <h2 className="text-base font-semibold text-slate-900">
               4. Envío masivo por correo electrónico
             </h2>
+
             <p className="text-xs text-slate-500">
               Selecciona la planilla y envía las boletas firmadas asignadas a correo.
             </p>
@@ -385,20 +685,33 @@ export function DistribucionPage() {
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
               Planilla a distribuir
             </label>
+
             <select
               value={planillaSeleccionada}
-              onChange={(e) => setPlanillaSeleccionada(e.target.value)}
+              onChange={(e) =>
+                setPlanillaSeleccionada(e.target.value)
+              }
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-sky-500 focus:outline-none"
             >
               {planillas.length === 0 ? (
                 <option value="">Sin planillas disponibles</option>
               ) : (
                 planillas.map((p) => {
-                  const mesNombre = MESES[(Number(p.mes) || 1) - 1] || p.mes;
-                  const grupoTexto = p.grupo_nombre || p.grupo?.nombre || 'General';
+                  const mesNombre =
+                    MESES[(Number(p.mes) || 1) - 1] || p.mes;
+
+                  const grupoTexto =
+                    p.grupo_nombre ||
+                    p.grupo?.nombre ||
+                    'General';
+
                   return (
-                    <option key={p.id} value={String(p.id)}>
-                      {mesNombre} {p.anio} — {grupoTexto} ({p.estado || 'LISTA'})
+                    <option
+                      key={p.id}
+                      value={String(p.id)}
+                    >
+                      {mesNombre} {p.anio} — {grupoTexto} (
+                      {p.estado || 'LISTA'})
                     </option>
                   );
                 })
@@ -410,12 +723,15 @@ export function DistribucionPage() {
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
               Máximo por lote
             </label>
+
             <input
               type="number"
               min={1}
               max={500}
               value={limiteCorreo}
-              onChange={(e) => setLimiteCorreo(Number(e.target.value) || 50)}
+              onChange={(e) =>
+                setLimiteCorreo(Number(e.target.value) || 50)
+              }
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-sky-500 focus:outline-none"
             />
           </div>
@@ -426,16 +742,19 @@ export function DistribucionPage() {
             type="button"
             disabled={!planillaSeleccionada || sendingBatch}
             onClick={() => setConfirmBatchOpen(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-sky-700 disabled:opacity-50 transition"
+            className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-700 disabled:opacity-50"
           >
             <Send className="h-4 w-4" />
-            {sendingBatch ? 'Enviando correos...' : 'Enviar correos en lote'}
+
+            {sendingBatch
+              ? 'Enviando correos...'
+              : 'Enviar correos en lote'}
           </button>
         </div>
       </div>
 
-      {/* Panel de Ventanilla y Enviadas */}
-      <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+      {/* LISTAS DE VENTANILLA Y ENVIADAS */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
         <div className="flex flex-col justify-between gap-4 border-b border-slate-100 px-6 py-4 md:flex-row md:items-center">
           <div className="flex items-center gap-2">
             <button
@@ -450,6 +769,7 @@ export function DistribucionPage() {
               <Store className="h-3.5 w-3.5" />
               Ventanilla ({boletasVentanilla.length})
             </button>
+
             <button
               type="button"
               onClick={() => setSubTab('enviadas')}
@@ -466,31 +786,34 @@ export function DistribucionPage() {
 
           <div className="relative w-full md:w-72">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+
             <input
               type="text"
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
               placeholder="Buscar por DNI, nombre o código..."
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 py-2 text-xs text-slate-800 focus:border-sky-500 focus:bg-white focus:outline-none"
+              className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2 pl-9 pr-3 text-xs text-slate-800 focus:border-sky-500 focus:bg-white focus:outline-none"
             />
           </div>
         </div>
 
         {listaVisible.length === 0 ? (
           <div className="px-6 py-12 text-center">
-            <UserCheck className="mx-auto h-10 w-10 text-slate-300 mb-2" />
+            <UserCheck className="mx-auto mb-2 h-10 w-10 text-slate-300" />
+
             <p className="text-sm font-medium text-slate-700">
               {subTab === 'ventanilla'
                 ? 'No hay boletas pendientes en ventanilla para este filtro'
                 : 'No hay boletas enviadas o entregadas para este filtro'}
             </p>
+
             <p className="mt-1 text-xs text-slate-500">
               Cambia de planilla o limpia el texto de búsqueda.
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <th className="px-6 py-3.5">Trabajador</th>
@@ -499,29 +822,43 @@ export function DistribucionPage() {
                   <th className="px-6 py-3.5 text-right">Acciones</th>
                 </tr>
               </thead>
+
               <tbody className="divide-y divide-slate-100 text-sm">
                 {listaVisible.map((b) => {
-                  const nombre = b.nombres || b.trabajador_nombre || 'Trabajador';
-                  const dni = b.dni || b.trabajador_dni || '—';
-                  const codigo = b.trabajador_codigo || b.codigo || '';
-                  const estado =
-                    b.estado_entrega ||
-                    b.estado ||
-                    (subTab === 'enviadas' ? 'ENTREGADA' : 'VENTANILLA');
+                  const nombre = obtenerNombre(b);
+                  const dni =
+                    b.dni || b.trabajador_dni || '—';
+
+                  const codigo =
+                    b.trabajador_codigo || b.codigo || '';
+
+                  const estado = obtenerEstado(b, subTab);
 
                   return (
-                    <tr key={b._rowKey} className="hover:bg-slate-50/70 transition">
-                      <td className="px-6 py-4 font-semibold text-slate-900">{nombre}</td>
+                    <tr
+                      key={b._rowKey}
+                      className="transition hover:bg-slate-50/70"
+                    >
+                      <td className="px-6 py-4 font-semibold text-slate-900">
+                        {nombre}
+                      </td>
+
                       <td className="px-6 py-4 text-slate-600">
                         {dni}{' '}
                         {codigo ? (
-                          <span className="text-xs text-slate-400">({codigo})</span>
+                          <span className="text-xs text-slate-400">
+                            ({codigo})
+                          </span>
                         ) : null}
                       </td>
+
                       <td className="px-6 py-4">
                         <span
                           className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${
-                            subTab === 'enviadas'
+                            estado === 'REENVIADO_CORREO' ||
+                            estado === 'ENTREGADO_COPIA' ||
+                            estado === 'ENVIADO_CORREO' ||
+                            estado === 'ENTREGADO_VENTANILLA'
                               ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20'
                               : 'bg-amber-50 text-amber-700 ring-amber-600/20'
                           }`}
@@ -529,50 +866,63 @@ export function DistribucionPage() {
                           {estado}
                         </span>
                       </td>
+
                       <td className="px-6 py-4 text-right">
                         <div className="inline-flex flex-wrap items-center justify-end gap-2">
                           <button
                             type="button"
-                            disabled={cargandoPdfId === (b._id ?? 'loading')}
+                            disabled={
+                              cargandoPdfId ===
+                              (b._id ?? 'loading')
+                            }
                             onClick={() => handleVerBoleta(b)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 transition"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-50"
                           >
                             <Eye className="h-3.5 w-3.5 text-sky-600" />
-                            {cargandoPdfId === b._id ? 'Abriendo...' : 'Ver / Imprimir'}
+
+                            {cargandoPdfId === b._id
+                              ? 'Abriendo...'
+                              : 'Ver / Imprimir'}
                           </button>
 
                           {subTab === 'ventanilla' ? (
                             <button
                               type="button"
-                              disabled={!b._id || entregandoId === b._id}
+                              disabled={
+                                !b._id ||
+                                entregandoId === b._id
+                              }
                               onClick={() =>
                                 setEntregaModal({
                                   ...b,
                                   nombres: nombre,
-                                  observacion: 'Entregado en ventanilla',
+                                  observacion:
+                                    'Entregado en ventanilla',
                                 })
                               }
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition"
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
                             >
                               <UserCheck className="h-3.5 w-3.5" />
-                              {entregandoId === b._id ? 'Registrando...' : 'Registrar entrega'}
+
+                              {entregandoId === b._id
+                                ? 'Registrando...'
+                                : 'Registrar entrega'}
                             </button>
                           ) : (
                             <button
                               type="button"
-                              disabled={!b._id || reenviandoId === b._id}
-                              onClick={() =>
-                                setReenvioModal({
-                                  ...b,
-                                  nombres: nombre,
-                                  canal: b.canal_asignado === 'VENTANILLA' ? 'VENTANILLA' : 'CORREO',
-                                  observacion: 'Reenvío / nueva entrega',
-                                })
+                              disabled={
+                                !b._id ||
+                                reenviandoId === b._id
                               }
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50 transition"
+                              onClick={() => abrirModalCopia(b)}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
                             >
                               <RotateCcw className="h-3.5 w-3.5" />
-                              {reenviandoId === b._id ? 'Procesando...' : 'Reenviar / Entregar'}
+
+                              {reenviandoId === b._id
+                                ? 'Procesando...'
+                                : 'Solicitar copia'}
                             </button>
                           )}
                         </div>
@@ -586,13 +936,10 @@ export function DistribucionPage() {
         )}
       </div>
 
-      {/* Modal visor / impresión de boleta PDF */}
+      {/* VISOR PDF */}
       <Modal
         open={Boolean(visorPdf)}
-        onClose={() => {
-          if (visorPdf?.url) window.URL.revokeObjectURL(visorPdf.url);
-          setVisorPdf(null);
-        }}
+        onClose={cerrarVisorPdf}
         title="Vista previa de boleta PDF"
         subtitle={visorPdf?.titulo}
       >
@@ -616,12 +963,10 @@ export function DistribucionPage() {
                 <Printer className="h-4 w-4" />
                 Imprimir boleta
               </button>
+
               <button
                 type="button"
-                onClick={() => {
-                  if (visorPdf?.url) window.URL.revokeObjectURL(visorPdf.url);
-                  setVisorPdf(null);
-                }}
+                onClick={cerrarVisorPdf}
                 className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
               >
                 Cerrar
@@ -631,7 +976,7 @@ export function DistribucionPage() {
         )}
       </Modal>
 
-      {/* Modal de confirmación de envío masivo */}
+      {/* CONFIRMAR ENVÍO MASIVO */}
       <Modal
         open={confirmBatchOpen}
         onClose={() => setConfirmBatchOpen(false)}
@@ -639,17 +984,23 @@ export function DistribucionPage() {
         subtitle="Se enviarán las boletas firmadas asignadas a correo electrónico."
       >
         <div className="space-y-4 text-sm">
-          <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 space-y-1 text-sky-950">
+          <div className="space-y-1 rounded-xl border border-sky-200 bg-sky-50/70 p-4 text-sky-950">
             <div>
               <strong>Planilla:</strong>{' '}
               {planillaActiva
-                ? `${MESES[(Number(planillaActiva.mes) || 1) - 1] || planillaActiva.mes} ${
-                    planillaActiva.anio
-                  } — ${planillaActiva.grupo_nombre || 'General'}`
+                ? `${
+                    MESES[
+                      (Number(planillaActiva.mes) || 1) - 1
+                    ] || planillaActiva.mes
+                  } ${planillaActiva.anio} — ${
+                    planillaActiva.grupo_nombre || 'General'
+                  }`
                 : 'Seleccionada'}
             </div>
+
             <div className="text-xs text-sky-800">
-              Límite configurado para este lote: <strong>{limiteCorreo}</strong> boletas.
+              Límite configurado para este lote:{' '}
+              <strong>{limiteCorreo}</strong> boletas.
             </div>
           </div>
 
@@ -661,6 +1012,7 @@ export function DistribucionPage() {
             >
               Cancelar
             </button>
+
             <button
               type="button"
               disabled={sendingBatch}
@@ -668,13 +1020,16 @@ export function DistribucionPage() {
               className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
             >
               <Send className="h-4 w-4" />
-              {sendingBatch ? 'Enviando...' : 'Confirmar y enviar'}
+
+              {sendingBatch
+                ? 'Enviando...'
+                : 'Confirmar y enviar'}
             </button>
           </div>
         </div>
       </Modal>
 
-      {/* Modal de resumen de envío por correo */}
+      {/* RESUMEN DE ENVÍO */}
       <Modal
         open={Boolean(resumenCorreoModal)}
         onClose={() => setResumenCorreoModal(null)}
@@ -688,19 +1043,23 @@ export function DistribucionPage() {
                 <div className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
                   Correos enviados
                 </div>
+
                 <div className="mt-1 text-2xl font-bold text-emerald-950">
                   {resumenCorreoModal.enviados}
                 </div>
               </div>
+
               <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4">
                 <div className="text-xs font-semibold uppercase tracking-wider text-rose-700">
                   Con observación / error
                 </div>
+
                 <div className="mt-1 text-2xl font-bold text-rose-950">
                   {resumenCorreoModal.fallidos}
                 </div>
               </div>
             </div>
+
             <div className="flex justify-end">
               <button
                 type="button"
@@ -714,7 +1073,7 @@ export function DistribucionPage() {
         )}
       </Modal>
 
-      {/* Modal de confirmación de entrega en ventanilla */}
+      {/* CONFIRMAR ENTREGA ORIGINAL */}
       <Modal
         open={Boolean(entregaModal)}
         onClose={() => setEntregaModal(null)}
@@ -729,6 +1088,7 @@ export function DistribucionPage() {
                   <Sparkles className="h-4 w-4 text-sky-600" />
                   <span>{entregaModal.nombres}</span>
                 </div>
+
                 <div className="text-xs text-slate-600">
                   DNI: <strong>{entregaModal.dni || '—'}</strong>
                 </div>
@@ -748,11 +1108,15 @@ export function DistribucionPage() {
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
                 Observación (opcional)
               </label>
+
               <input
                 type="text"
                 value={entregaModal.observacion || ''}
                 onChange={(e) =>
-                  setEntregaModal((prev) => ({ ...prev, observacion: e.target.value }))
+                  setEntregaModal((prev) => ({
+                    ...prev,
+                    observacion: e.target.value,
+                  }))
                 }
                 className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 focus:border-sky-500 focus:outline-none"
               />
@@ -766,14 +1130,20 @@ export function DistribucionPage() {
               >
                 Cancelar
               </button>
+
               <button
                 type="button"
-                disabled={entregandoId === (entregaModal._id ?? entregaModal.id)}
+                disabled={
+                  entregandoId ===
+                  (entregaModal._id ?? entregaModal.id)
+                }
                 onClick={handleConfirmarEntregaVentanilla}
                 className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 <UserCheck className="h-4 w-4" />
-                {entregandoId === (entregaModal._id ?? entregaModal.id)
+
+                {entregandoId ===
+                (entregaModal._id ?? entregaModal.id)
                   ? 'Registrando...'
                   : 'Confirmar entrega'}
               </button>
@@ -782,52 +1152,125 @@ export function DistribucionPage() {
         )}
       </Modal>
 
-      {/* Modal de reenvío o nueva entrega */}
+      {/* REGISTRAR COPIA */}
       <Modal
         open={Boolean(reenvioModal)}
         onClose={() => setReenvioModal(null)}
-        title="Reenviar o volver a entregar boleta"
-        subtitle="Selecciona el canal y registra el reenvío o nueva entrega."
+        title="Registrar copia de boleta"
+        subtitle="Selecciona cómo se atenderá la solicitud del trabajador."
       >
         {reenvioModal && (
           <div className="space-y-4 text-sm">
-            <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 space-y-1 text-sky-950">
-              <div className="font-semibold">{reenvioModal.nombres}</div>
+
+            {/* DATOS DEL TRABAJADOR */}
+            <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50/70 p-4 text-sky-950">
+              <div className="font-semibold">
+                {reenvioModal.nombres}
+              </div>
+
               <div className="text-xs text-sky-800">
                 DNI: <strong>{reenvioModal.dni || '—'}</strong>
               </div>
+
+              <div className="text-xs text-sky-800">
+                Correo:{' '}
+                <strong>
+                  {obtenerCorreo(reenvioModal) || 'No registrado'}
+                </strong>
+              </div>
+
+              <div className="text-xs text-sky-800">
+                Autorización digital:{' '}
+                <strong>
+                  {tieneAutorizacionCorreo(reenvioModal)
+                    ? 'Autorizado'
+                    : 'No autorizado'}
+                </strong>
+              </div>
             </div>
 
+            {/* CANAL */}
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
                 Canal de atención
               </label>
+
               <select
-                value={reenvioModal.canal || 'CORREO'}
+                value={reenvioModal.canal || 'VENTANILLA'}
                 onChange={(e) =>
-                  setReenvioModal((prev) => ({ ...prev, canal: e.target.value }))
+                  setReenvioModal((prev) => ({
+                    ...prev,
+                    canal: e.target.value,
+                  }))
                 }
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 focus:border-sky-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-sky-500 focus:outline-none"
               >
-                <option value="CORREO">Reenviar por correo electrónico</option>
-                <option value="VENTANILLA">Volver a entregar en ventanilla</option>
+                <option
+                  value="CORREO"
+                  disabled={
+                    !tieneAutorizacionCorreo(reenvioModal) ||
+                    !tieneCorreoValido(reenvioModal)
+                  }
+                >
+                  Enviar copia por correo electrónico
+                </option>
+
+                <option value="VENTANILLA">
+                  Entregar copia físicamente
+                </option>
               </select>
+
+              {!tieneAutorizacionCorreo(reenvioModal) && (
+                <p className="mt-2 text-xs text-rose-600">
+                  El trabajador no tiene autorización para recibir boletas por correo.
+                  La copia solo puede atenderse por ventanilla.
+                </p>
+              )}
+
+              {tieneAutorizacionCorreo(reenvioModal) &&
+                !tieneCorreoValido(reenvioModal) && (
+                  <p className="mt-2 text-xs text-amber-600">
+                    El trabajador tiene autorización digital, pero no tiene un correo válido registrado.
+                  </p>
+                )}
             </div>
 
+            {/* MOTIVO */}
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
                 Motivo / Observación
               </label>
+
               <input
                 type="text"
                 value={reenvioModal.observacion || ''}
                 onChange={(e) =>
-                  setReenvioModal((prev) => ({ ...prev, observacion: e.target.value }))
+                  setReenvioModal((prev) => ({
+                    ...prev,
+                    observacion: e.target.value,
+                  }))
                 }
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-800 focus:border-sky-500 focus:outline-none"
+                placeholder="Ej. Solicitud de copia del trabajador"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-sky-500 focus:outline-none"
               />
             </div>
 
+            {/* AVISO PARA VENTANILLA */}
+            {reenvioModal.canal === 'VENTANILLA' && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+
+                  <p>
+                    Antes de confirmar, imprime y entrega físicamente la copia al trabajador.
+                    Al confirmar, el sistema registrará la entrega como
+                    <strong> ENTREGADO_COPIA</strong>.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* BOTONES */}
             <div className="flex justify-end gap-2.5 pt-2">
               <button
                 type="button"
@@ -836,16 +1279,31 @@ export function DistribucionPage() {
               >
                 Cancelar
               </button>
+
               <button
                 type="button"
-                disabled={reenviandoId === (reenvioModal._id ?? reenvioModal.id)}
+                disabled={
+                  reenviandoId ===
+                  (reenvioModal._id ?? reenvioModal.id) ||
+                  (
+                    reenvioModal.canal === 'CORREO' &&
+                    (
+                      !tieneAutorizacionCorreo(reenvioModal) ||
+                      !tieneCorreoValido(reenvioModal)
+                    )
+                  )
+                }
                 onClick={handleConfirmarReenvio}
-                className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RotateCcw className="h-4 w-4" />
-                {reenviandoId === (reenvioModal._id ?? reenvioModal.id)
+
+                {reenviandoId ===
+                (reenvioModal._id ?? reenvioModal.id)
                   ? 'Procesando...'
-                  : 'Confirmar reenvío'}
+                  : reenvioModal.canal === 'CORREO'
+                    ? 'Enviar copia por correo'
+                    : 'Confirmar entrega física'}
               </button>
             </div>
           </div>
