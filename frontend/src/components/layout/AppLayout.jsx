@@ -1,5 +1,8 @@
 
+// frontend/src/components/layout/AppLayout.jsx
+
 import React, { useState } from 'react';
+
 import {
   FileSpreadsheet,
   FileCheck2,
@@ -222,16 +225,21 @@ function LoginPage({ onLogin }) {
 
 export function AppLayout({ activeTab, onSelectTab, children }) {
   const {
-    token,
     user,
     tokenExpired,
     setToken,
     logout,
     isAuthenticated,
-    authLoading
+    authLoading,
+    puedeAccederModulo
   } = useAuth();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Mostrar únicamente los módulos autorizados para el usuario.
+  const navItemsPermitidos = NAV_ITEMS.filter((item) =>
+    puedeAccederModulo(item.id)
+  );
 
   const handleSelectNav = (id) => {
     onSelectTab(id);
@@ -278,7 +286,7 @@ export function AppLayout({ activeTab, onSelectTab, children }) {
         </div>
 
         <nav className="space-y-1.5">
-          {NAV_ITEMS.map((item) => {
+          {navItemsPermitidos.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
 

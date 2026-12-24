@@ -1,6 +1,9 @@
-// src/routes/boletas.routes.js
+
+// backend/src/routes/boletas.routes.js
+
 import { Router } from 'express';
 import multer from 'multer';
+
 import {
   listarBoletas,
   obtenerBoleta,
@@ -12,40 +15,111 @@ import {
   entregarVentanilla,
   reenviarBoletaController,
 } from '../controllers/boletas.controller.js';
-import { verificarToken, permitirRoles } from '../middlewares/auth.js';
+
+import {
+  verificarToken,
+  permitirRoles
+} from '../middlewares/auth.js';
 
 const router = Router();
-const upload = multer({ storage: multer.memoryStorage() });
 
-router.get('/', verificarToken, listarBoletas);
-router.get('/ventanilla', verificarToken, permitirRoles('ADMIN', 'OPERADOR', 'VENTANILLA'), listarVentanilla);
-router.get('/enviadas', verificarToken, permitirRoles('ADMIN', 'OPERADOR', 'VENTANILLA'), listarEnviadas);
-router.get('/:id/pdf', verificarToken, permitirRoles('ADMIN', 'OPERADOR', 'VENTANILLA'), verPdfBoleta);
-router.get('/:id', verificarToken, obtenerBoleta);
+const upload = multer({
+  storage: multer.memoryStorage()
+});
 
+// Roles autorizados para consultar boletas y distribución.
+const ROLES_BOLETAS = [
+  'ADMIN',
+  'SUPERVISOR',
+  'OPERADOR',
+  'VENTANILLA'
+];
+
+// Roles autorizados para importar firmas y enviar correos.
+const ROLES_OPERATIVOS = [
+  'ADMIN',
+  'SUPERVISOR',
+  'OPERADOR'
+];
+
+// Roles autorizados para entregar y reenviar boletas.
+const ROLES_DISTRIBUCION = [
+  'ADMIN',
+  'SUPERVISOR',
+  'OPERADOR',
+  'VENTANILLA'
+];
+
+// Listar boletas.
+router.get(
+  '/',
+  verificarToken,
+  permitirRoles(...ROLES_BOLETAS),
+  listarBoletas
+);
+
+// Listar boletas pendientes de entrega en ventanilla.
+router.get(
+  '/ventanilla',
+  verificarToken,
+  permitirRoles(...ROLES_BOLETAS),
+  listarVentanilla
+);
+
+// Listar boletas enviadas.
+router.get(
+  '/enviadas',
+  verificarToken,
+  permitirRoles(...ROLES_BOLETAS),
+  listarEnviadas
+);
+
+// Visualizar PDF de una boleta.
+router.get(
+  '/:id/pdf',
+  verificarToken,
+  permitirRoles(...ROLES_BOLETAS),
+  verPdfBoleta
+);
+
+// Obtener información de una boleta.
+router.get(
+  '/:id',
+  verificarToken,
+  permitirRoles(...ROLES_BOLETAS),
+  obtenerBoleta
+);
+
+// Importar firmas digitales.
 router.post(
   '/importar-firmas',
   verificarToken,
-  permitirRoles('ADMIN', 'OPERADOR'),
+  permitirRoles(...ROLES_OPERATIVOS),
   upload.single('archivo'),
   importarFirmasZip
 );
+
+// Enviar boletas por correo electrónico.
 router.post(
   '/enviar-correo-lote',
   verificarToken,
-  permitirRoles('ADMIN', 'OPERADOR'),
+  permitirRoles(...ROLES_OPERATIVOS),
   enviarCorreoLote
 );
+
+// Registrar entrega física en ventanilla.
 router.post(
   '/:id/entregar-ventanilla',
   verificarToken,
-  permitirRoles('ADMIN', 'OPERADOR', 'VENTANILLA'),
+  permitirRoles(...ROLES_DISTRIBUCION),
   entregarVentanilla
 );
+
+// Reenviar o reentregar una boleta.
 router.post(
   '/:id/reenviar',
   verificarToken,
-  permitirRoles('ADMIN', 'OPERADOR', 'VENTANILLA'),
+  permitirRoles(...ROLES_DISTRIBUCION),
   reenviarBoletaController
 );
 

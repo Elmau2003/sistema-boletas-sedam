@@ -5,7 +5,13 @@ import { pool } from '../config/db.js';
 
 const JWT_EXPIRES = process.env.JWT_EXPIRES || '8h';
 
-const ROLES_VALIDOS = ['ADMIN', 'OPERADOR', 'VENTANILLA', 'AUDITOR'];
+const ROLES_VALIDOS = [
+  'ADMIN',
+  'SUPERVISOR',
+  'OPERADOR',
+  'VENTANILLA',
+  'AUDITOR'
+];
 
 function obtenerJwtSecret() {
   const secret = process.env.JWT_SECRET;
