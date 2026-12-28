@@ -35,7 +35,11 @@ function validarId(id) {
 }
 
 function validarPassword(password, dni) {
-  if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+  if (
+    typeof password !== 'string' ||
+    password.length < 8 ||
+    password.length > 128
+  ) {
     return 'La contraseña debe tener entre 8 y 128 caracteres.';
   }
 
@@ -214,6 +218,13 @@ export async function cambiarPasswordObligatoria(req, res) {
     const { password, confirmarPassword } = req.body || {};
     const usuario = req.usuario;
 
+    if (!usuario?.id || !usuario?.dni) {
+      return res.status(401).json({
+        ok: false,
+        error: 'No se pudo identificar al usuario autenticado.'
+      });
+    }
+
     const validacion = validarPassword(password, usuario.dni);
 
     if (validacion) {
@@ -230,9 +241,37 @@ export async function cambiarPasswordObligatoria(req, res) {
       });
     }
 
+    // Obtener el hash directamente de la base de datos.
+    // No se utiliza req.usuario.password_hash porque el middleware
+    // no debe exponer ese dato en el objeto del usuario.
+
+    const resultado = await pool.query(
+      `SELECT password_hash
+       FROM public.usuarios_sistema
+       WHERE id = $1 AND activo = TRUE
+       LIMIT 1`,
+      [usuario.id]
+    );
+
+    if (!resultado.rows.length) {
+      return res.status(404).json({
+        ok: false,
+        error: 'No se encontró la cuenta del usuario.'
+      });
+    }
+
+    const passwordHashActual = resultado.rows[0].password_hash;
+
+    if (!passwordHashActual) {
+      return res.status(500).json({
+        ok: false,
+        error: 'La cuenta no tiene una contraseña válida registrada.'
+      });
+    }
+
     const pendiente = await bcrypt.compare(
       usuario.dni,
-      usuario.password_hash
+      passwordHashActual
     );
 
     if (!pendiente) {
@@ -242,13 +281,13 @@ export async function cambiarPasswordObligatoria(req, res) {
       });
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHashNuevo = await bcrypt.hash(password, 12);
 
     await pool.query(
       `UPDATE public.usuarios_sistema
        SET password_hash = $1
        WHERE id = $2`,
-      [passwordHash, usuario.id]
+      [passwordHashNuevo, usuario.id]
     );
 
     return res.json({

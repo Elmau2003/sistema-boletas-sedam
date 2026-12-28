@@ -279,7 +279,12 @@ function CambioPasswordObligatorio({ onCerrarSesion, onPasswordActualizada }) {
         }
       });
 
+      // Actualizar el usuario en el contexto de autenticación.
       await onPasswordActualizada();
+
+      // Recargar la aplicación para limpiar cualquier estado
+      // anterior relacionado con el cambio obligatorio.
+      window.location.reload();
 
     } catch (err) {
       setError(

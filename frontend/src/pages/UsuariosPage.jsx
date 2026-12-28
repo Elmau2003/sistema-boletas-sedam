@@ -1,4 +1,3 @@
-
 // frontend/src/pages/UsuariosPage.jsx
 
 import React, { useEffect, useState } from 'react';
@@ -14,14 +13,16 @@ import {
   AlertCircle,
   Power,
   X,
-  KeyRound
+  KeyRound,
+  RotateCcw
 } from 'lucide-react';
 
 import {
   listarUsuarios,
   crearUsuario,
   actualizarUsuario,
-  cambiarEstadoUsuario
+  cambiarEstadoUsuario,
+  restablecerPasswordUsuario
 } from '../api/usuarios.api';
 
 import { useAuth } from '../auth/AuthContext';
@@ -62,8 +63,21 @@ function formatoFecha(fecha) {
   });
 }
 
+function validarPassword(password, dni) {
+  if (!password) return true;
+
+  return (
+    password.length >= 8 &&
+    password.length <= 128 &&
+    /[A-Z]/.test(password) &&
+    /[a-z]/.test(password) &&
+    /[0-9]/.test(password) &&
+    password !== dni
+  );
+}
+
 export function UsuariosPage() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
 
   const [usuarios, setUsuarios] = useState([]);
   const [busqueda, setBusqueda] = useState('');
@@ -72,6 +86,8 @@ export function UsuariosPage() {
 
   const [cargando, setCargando] = useState(false);
   const [guardando, setGuardando] = useState(false);
+  const [restableciendoId, setRestableciendoId] = useState(null);
+
   const [usuarioModal, setUsuarioModal] = useState(null);
   const [formulario, setFormulario] = useState(FORM_VACIO);
   const [alerta, setAlerta] = useState(null);
@@ -172,18 +188,13 @@ export function UsuariosPage() {
       return;
     }
 
-    if (!esEdicion && (!password || password.length < 10)) {
+    // La contraseña inicial de un usuario nuevo será su DNI.
+    // El backend se encarga de generar el hash y exigir el cambio.
+    if (esEdicion && password && !validarPassword(password, dni)) {
       setAlerta({
         tipo: 'error',
-        mensaje: 'La contraseña inicial debe tener al menos 10 caracteres.'
-      });
-      return;
-    }
-
-    if (password && (password.length < 10 || password.length > 128)) {
-      setAlerta({
-        tipo: 'error',
-        mensaje: 'La contraseña debe tener entre 10 y 128 caracteres.'
+        mensaje:
+          'La contraseña debe tener entre 8 y 128 caracteres, incluir mayúscula, minúscula y número, y no puede ser igual al DNI.'
       });
       return;
     }
@@ -195,7 +206,8 @@ export function UsuariosPage() {
       rol: formulario.rol
     };
 
-    if (password) {
+    // Solo se envía contraseña cuando se edita y se escribió una nueva.
+    if (esEdicion && password) {
       datos.password = password;
     }
 
@@ -214,7 +226,7 @@ export function UsuariosPage() {
 
         setAlerta({
           tipo: 'success',
-          mensaje: 'El usuario fue creado correctamente.'
+          mensaje: `Usuario creado correctamente. Su contraseña inicial es su DNI: ${dni}. Deberá cambiarla al ingresar.`
         });
       }
 
@@ -267,6 +279,54 @@ export function UsuariosPage() {
     }
   };
 
+  const restablecerPassword = async (usuario) => {
+    if (!usuario.activo) {
+      setAlerta({
+        tipo: 'error',
+        mensaje: 'No se puede restablecer la contraseña de un usuario inactivo.'
+      });
+      return;
+    }
+
+    const confirmado = window.confirm(
+      `¿Desea restablecer la contraseña de ${usuario.nombres}?\n\n` +
+      `La nueva contraseña temporal será su DNI (${usuario.dni}).\n\n` +
+      'El usuario tendrá que cambiarla obligatoriamente en su siguiente ingreso.'
+    );
+
+    if (!confirmado) return;
+
+    setAlerta(null);
+    setRestableciendoId(usuario.id);
+
+    try {
+      await restablecerPasswordUsuario(usuario.id);
+
+      setAlerta({
+        tipo: 'success',
+        mensaje:
+          `La contraseña de ${usuario.nombres} fue restablecida. ` +
+          `Su contraseña temporal es su DNI (${usuario.dni}). ` +
+          'Deberá cambiarla al iniciar sesión.'
+      });
+
+      // Si ADMIN restableció su propia contraseña,
+      // actualizamos la sesión para mostrar el cambio obligatorio.
+      if (Number(usuario.id) === Number(user?.id)) {
+        await refreshUser();
+      }
+
+    } catch (error) {
+      setAlerta({
+        tipo: 'error',
+        mensaje: error.message || 'No se pudo restablecer la contraseña.'
+      });
+
+    } finally {
+      setRestableciendoId(null);
+    }
+  };
+
   const totalActivos = usuarios.filter((u) => u.activo).length;
   const totalInactivos = usuarios.length - totalActivos;
 
@@ -285,7 +345,7 @@ export function UsuariosPage() {
           </div>
 
           <p className="mt-1 text-sm text-slate-500">
-            Gestiona las cuentas, roles y accesos al sistema de boletas.
+            Gestiona las cuentas, roles, contraseñas y accesos al sistema.
           </p>
         </div>
 
@@ -454,7 +514,7 @@ export function UsuariosPage() {
           </div>
         ) : (
           <div className="w-full overflow-x-auto">
-            <table className="w-full min-w-[850px] border-collapse text-left">
+            <table className="w-full min-w-[1050px] border-collapse text-left">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <th className="px-5 py-3.5">Usuario</th>
@@ -471,6 +531,9 @@ export function UsuariosPage() {
                   const esMiCuenta =
                     Number(usuario.id) === Number(user?.id);
 
+                  const restableciendo =
+                    Number(restableciendoId) === Number(usuario.id);
+
                   return (
                     <tr
                       key={usuario.id}
@@ -479,6 +542,7 @@ export function UsuariosPage() {
                       <td className="px-5 py-3.5">
                         <div className="font-semibold text-slate-900">
                           {usuario.nombres}
+
                           {esMiCuenta && (
                             <span className="ml-2 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700">
                               TU CUENTA
@@ -517,6 +581,29 @@ export function UsuariosPage() {
 
                       <td className="whitespace-nowrap px-5 py-3.5 text-right">
                         <div className="flex justify-end gap-2">
+
+                          <button
+                            type="button"
+                            onClick={() => restablecerPassword(usuario)}
+                            disabled={
+                              !usuario.activo ||
+                              Boolean(restableciendoId)
+                            }
+                            title={
+                              usuario.activo
+                                ? 'Restablecer contraseña al DNI'
+                                : 'Activa la cuenta para restablecer la contraseña'
+                            }
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-amber-200 bg-white px-3 text-xs font-semibold text-amber-700 transition hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            {restableciendo ? (
+                              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            )}
+                            Restablecer
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => abrirEditar(usuario)}
@@ -559,6 +646,7 @@ export function UsuariosPage() {
 
         <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-xs text-slate-400">
           <span>{usuarios.length} usuario(s) encontrados</span>
+
           {cargando && (
             <span className="inline-flex items-center gap-1.5">
               <RefreshCw className="h-3 w-3 animate-spin" />
@@ -666,37 +754,49 @@ export function UsuariosPage() {
             )}
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <div className="mb-2 flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-slate-500" />
-              <label className="text-xs font-semibold text-slate-700">
-                {esEdicion ? 'Cambiar contraseña (opcional)' : 'Contraseña inicial'}
-              </label>
-            </div>
+          {esEdicion ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="mb-2 flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-slate-500" />
 
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={formulario.password}
-              onChange={(e) => actualizarCampo('password', e.target.value)}
-              disabled={guardando}
-              placeholder={
-                esEdicion
-                  ? 'Dejar vacío para conservar la actual'
-                  : 'Mínimo 10 caracteres'
-              }
-              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none focus:border-sky-500 disabled:bg-slate-100"
-              required={!esEdicion}
-              minLength={10}
-              maxLength={128}
-            />
+                <label className="text-xs font-semibold text-slate-700">
+                  Cambiar contraseña (opcional)
+                </label>
+              </div>
 
-            {esEdicion && (
-              <p className="mt-1.5 text-xs text-slate-500">
-                Si no deseas cambiar la contraseña, deja este campo vacío.
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={formulario.password}
+                onChange={(e) => actualizarCampo('password', e.target.value)}
+                disabled={guardando}
+                placeholder="Dejar vacío para conservar la actual"
+                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none focus:border-sky-500 disabled:bg-slate-100"
+                minLength={8}
+                maxLength={128}
+              />
+
+              <p className="mt-2 text-xs text-slate-500">
+                Si escribes una nueva contraseña, debe tener al menos 8 caracteres e incluir mayúscula, minúscula y número. No puede ser igual al DNI.
               </p>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-sky-200 bg-sky-50 p-3">
+              <div className="flex items-start gap-2">
+                <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
+
+                <div>
+                  <p className="text-xs font-semibold text-sky-900">
+                    Contraseña inicial automática
+                  </p>
+
+                  <p className="mt-1 text-xs leading-relaxed text-sky-800">
+                    La contraseña inicial será el DNI del usuario. Al ingresar por primera vez, el sistema le exigirá establecer una nueva contraseña.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
             <button
