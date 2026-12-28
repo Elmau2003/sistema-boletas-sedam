@@ -1,4 +1,6 @@
 
+// frontend/src/auth/AuthContext.jsx
+
 import React, {
   createContext,
   useContext,
@@ -15,14 +17,14 @@ import {
 
 const AuthContext = createContext(null);
 
-// Matriz centralizada de permisos por módulo.
 const PERMISOS_MODULOS = {
   ADMIN: [
     'planillas',
     'firmas',
     'distribucion',
     'trabajadores',
-    'auditoria'
+    'auditoria',
+    'usuarios'
   ],
   SUPERVISOR: [
     'planillas',
@@ -80,9 +82,6 @@ export function AuthProvider({ children }) {
         if (!activo) return;
 
         console.error('No fue posible validar la sesión:', error);
-
-        // No eliminar el token por un error de conexión.
-        // Un 401 será gestionado por el evento de expiración.
         setUser(null);
 
       } finally {
@@ -159,7 +158,6 @@ export function AuthProvider({ children }) {
       );
     };
 
-    // Únicamente ADMIN administra las cuentas del sistema.
     const puedeAdministrarUsuarios = rol === 'ADMIN';
 
     return {

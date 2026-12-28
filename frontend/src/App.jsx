@@ -15,14 +15,15 @@ import { FirmasPage } from './pages/FirmasPage';
 import { DistribucionPage } from './pages/DistribucionPage';
 import { TrabajadoresPage } from './pages/TrabajadoresPage';
 import { AuditoriaPage } from './pages/AuditoriaPage';
+import { UsuariosPage } from './pages/UsuariosPage';
 
-// Orden de prioridad para seleccionar el primer módulo permitido.
 const ORDEN_MODULOS = [
   'planillas',
   'firmas',
   'distribucion',
   'trabajadores',
-  'auditoria'
+  'auditoria',
+  'usuarios'
 ];
 
 function AppContent() {
@@ -34,22 +35,18 @@ function AppContent() {
     authLoading
   } = useAuth();
 
-  // Verificar si el módulo seleccionado está autorizado.
-  // Si no lo está, buscar el primer módulo permitido.
   const moduloPermitido = puedeAccederModulo(activeTab)
     ? activeTab
     : ORDEN_MODULOS.find((modulo) =>
         puedeAccederModulo(modulo)
       );
 
-  // Cambiar de módulo únicamente si el usuario tiene permiso.
   const seleccionarTab = (modulo) => {
     if (puedeAccederModulo(modulo)) {
       setActiveTab(modulo);
     }
   };
 
-  // Renderizar el contenido del módulo autorizado.
   let contenido = null;
 
   if (isAuthenticated && !authLoading) {
@@ -65,9 +62,7 @@ function AppContent() {
       case 'firmas':
         contenido = (
           <FirmasPage
-            onIrADistribucion={() =>
-              seleccionarTab('distribucion')
-            }
+            onIrADistribucion={() => seleccionarTab('distribucion')}
           />
         );
         break;
@@ -82,6 +77,10 @@ function AppContent() {
 
       case 'auditoria':
         contenido = <AuditoriaPage />;
+        break;
+
+      case 'usuarios':
+        contenido = <UsuariosPage />;
         break;
 
       default:

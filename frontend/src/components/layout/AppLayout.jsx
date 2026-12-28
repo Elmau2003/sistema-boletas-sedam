@@ -9,6 +9,7 @@ import {
   Send,
   Users,
   ClipboardCheck,
+  UserCog,
   Menu,
   X,
   Building2,
@@ -58,6 +59,13 @@ const NAV_ITEMS = [
     sublabel: 'Control de boletas por régimen',
     step: 'Control',
     icon: ClipboardCheck
+  },
+  {
+    id: 'usuarios',
+    label: 'Administración de usuarios',
+    sublabel: 'Cuentas, roles y accesos',
+    step: 'Admin',
+    icon: UserCog
   }
 ];
 
@@ -109,6 +117,7 @@ function LoginPage({ onLogin }) {
           ? 'Credenciales incorrectas o usuario inactivo.'
           : err.message || 'No fue posible iniciar sesión.'
       );
+
     } finally {
       setLoading(false);
     }
@@ -236,7 +245,6 @@ export function AppLayout({ activeTab, onSelectTab, children }) {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Mostrar únicamente los módulos autorizados para el usuario.
   const navItemsPermitidos = NAV_ITEMS.filter((item) =>
     puedeAccederModulo(item.id)
   );
@@ -260,9 +268,7 @@ export function AppLayout({ activeTab, onSelectTab, children }) {
   }
 
   if (!isAuthenticated) {
-    return (
-      <LoginPage onLogin={setToken} />
-    );
+    return <LoginPage onLogin={setToken} />;
   }
 
   const renderSidebarContent = () => (
@@ -389,7 +395,7 @@ export function AppLayout({ activeTab, onSelectTab, children }) {
 
         <button
           type="button"
-          onClick={() => setMobileMenuOpen(v => !v)}
+          onClick={() => setMobileMenuOpen((v) => !v)}
           aria-label="Abrir menú"
           className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
         >
@@ -407,7 +413,7 @@ export function AppLayout({ activeTab, onSelectTab, children }) {
         >
           <div
             className="h-full w-72 max-w-[85vw]"
-            onClick={e => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
           >
             {renderSidebarContent()}
           </div>
@@ -419,7 +425,6 @@ export function AppLayout({ activeTab, onSelectTab, children }) {
       </aside>
 
       <div className="min-w-0 flex-1">
-
         <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
 
           {tokenExpired && (

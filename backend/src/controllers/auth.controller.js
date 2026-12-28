@@ -1,4 +1,6 @@
-// src/controllers/auth.controller.js
+
+// backend/src/controllers/auth.controller.js
+
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { pool } from '../config/db.js';
@@ -29,6 +31,26 @@ function validarCorreo(correo) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo);
 }
 
+function validarId(id) {
+  const numero = Number(id);
+  return Number.isSafeInteger(numero) && numero > 0 ? numero : null;
+}
+
+function errorDuplicado(error, res) {
+  if (error.code === '23505') {
+    return res.status(409).json({
+      ok: false,
+      error: 'Ya existe un usuario con ese DNI o correo.'
+    });
+  }
+
+  return null;
+}
+
+// -----------------------------------------------------
+// INICIAR SESIÓN
+// -----------------------------------------------------
+
 export async function login(req, res) {
   try {
     const { correo, dni, password } = req.body || {};
@@ -46,9 +68,10 @@ export async function login(req, res) {
       });
     }
 
-    // Se debe utilizar un único identificador: correo o DNI.
-    if ((!correoNormalizado && !dniNormalizado) ||
-        (correoNormalizado && dniNormalizado)) {
+    if (
+      (!correoNormalizado && !dniNormalizado) ||
+      (correoNormalizado && dniNormalizado)
+    ) {
       return res.status(400).json({
         ok: false,
         error: 'Ingrese únicamente su correo o su DNI.'
@@ -91,7 +114,6 @@ export async function login(req, res) {
 
     const usuario = resultado.rows[0];
 
-    // Mensaje genérico para no revelar si existe una cuenta.
     if (!usuario || !usuario.activo) {
       return res.status(401).json({
         ok: false,
@@ -111,15 +133,13 @@ export async function login(req, res) {
       });
     }
 
-    const secret = obtenerJwtSecret();
-
     const token = jwt.sign(
       {
         id: usuario.id,
         rol: usuario.rol,
         dni: usuario.dni
       },
-      secret,
+      obtenerJwtSecret(),
       {
         expiresIn: JWT_EXPIRES,
         algorithm: 'HS256'
@@ -148,12 +168,20 @@ export async function login(req, res) {
   }
 }
 
+// -----------------------------------------------------
+// PERFIL DEL USUARIO AUTENTICADO
+// -----------------------------------------------------
+
 export async function perfil(req, res) {
   return res.json({
     ok: true,
     usuario: req.usuario
   });
 }
+
+// -----------------------------------------------------
+// REGISTRAR USUARIO
+// -----------------------------------------------------
 
 export async function registrarUsuario(req, res) {
   try {
@@ -177,8 +205,12 @@ export async function registrarUsuario(req, res) {
     const rolNormalizado =
       typeof rol === 'string' ? rol.trim().toUpperCase() : '';
 
-    if (!dniNormalizado || !nombresNormalizados ||
-        !correoNormalizado || typeof password !== 'string') {
+    if (
+      !dniNormalizado ||
+      !nombresNormalizados ||
+      !correoNormalizado ||
+      typeof password !== 'string'
+    ) {
       return res.status(400).json({
         ok: false,
         error: 'DNI, nombres, correo y contraseña son obligatorios.'
@@ -199,25 +231,20 @@ export async function registrarUsuario(req, res) {
       });
     }
 
-    if (!validarCorreo(correoNormalizado) ||
-        correoNormalizado.length > 150) {
+    if (
+      !validarCorreo(correoNormalizado) ||
+      correoNormalizado.length > 150
+    ) {
       return res.status(400).json({
         ok: false,
         error: 'El correo electrónico no es válido.'
       });
     }
 
-    if (password.length < 10) {
+    if (password.length < 10 || password.length > 128) {
       return res.status(400).json({
         ok: false,
-        error: 'La contraseña debe tener al menos 10 caracteres.'
-      });
-    }
-
-    if (password.length > 128) {
-      return res.status(400).json({
-        ok: false,
-        error: 'La contraseña supera la longitud permitida.'
+        error: 'La contraseña debe tener entre 10 y 128 caracteres.'
       });
     }
 
@@ -250,18 +277,349 @@ export async function registrarUsuario(req, res) {
     });
 
   } catch (error) {
-    if (error.code === '23505') {
-      return res.status(409).json({
-        ok: false,
-        error: 'Ya existe un usuario con ese DNI o correo.'
-      });
-    }
+    const duplicado = errorDuplicado(error, res);
+    if (duplicado) return duplicado;
 
     console.error('Error al registrar usuario:', error);
 
     return res.status(500).json({
       ok: false,
       error: 'No fue posible registrar el usuario.'
+    });
+  }
+}
+
+// -----------------------------------------------------
+// LISTAR USUARIOS
+// -----------------------------------------------------
+
+export async function listarUsuarios(req, res) {
+  try {
+    const buscar =
+      typeof req.query.buscar === 'string'
+        ? req.query.buscar.trim()
+        : '';
+
+    const rol =
+      typeof req.query.rol === 'string'
+        ? req.query.rol.trim().toUpperCase()
+        : '';
+
+    const activo = req.query.activo;
+
+    const condiciones = [];
+    const parametros = [];
+
+    if (buscar) {
+      parametros.push(`%${buscar}%`);
+      const indice = parametros.length;
+
+      condiciones.push(
+        `(dni ILIKE $${indice}
+          OR nombres ILIKE $${indice}
+          OR correo ILIKE $${indice})`
+      );
+    }
+
+    if (rol) {
+      if (!ROLES_VALIDOS.includes(rol)) {
+        return res.status(400).json({
+          ok: false,
+          error: 'El filtro de rol no es válido.'
+        });
+      }
+
+      parametros.push(rol);
+      condiciones.push(`rol = $${parametros.length}`);
+    }
+
+    if (activo === 'true' || activo === 'false') {
+      parametros.push(activo === 'true');
+      condiciones.push(`activo = $${parametros.length}`);
+    }
+
+    const where = condiciones.length
+      ? `WHERE ${condiciones.join(' AND ')}`
+      : '';
+
+    const { rows } = await pool.query(
+      `SELECT
+         id,
+         dni,
+         nombres,
+         correo,
+         rol,
+         activo,
+         creado_en
+       FROM public.usuarios_sistema
+       ${where}
+       ORDER BY nombres ASC`,
+      parametros
+    );
+
+    return res.json({
+      ok: true,
+      total: rows.length,
+      usuarios: rows
+    });
+
+  } catch (error) {
+    console.error('Error al listar usuarios:', error);
+
+    return res.status(500).json({
+      ok: false,
+      error: 'No fue posible consultar los usuarios.'
+    });
+  }
+}
+
+// -----------------------------------------------------
+// ACTUALIZAR DATOS DEL USUARIO
+// -----------------------------------------------------
+
+export async function actualizarUsuario(req, res) {
+  try {
+    const id = validarId(req.params.id);
+
+    if (!id) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El identificador del usuario no es válido.'
+      });
+    }
+
+    const actual = await pool.query(
+      `SELECT id, dni, nombres, correo, rol, activo
+       FROM public.usuarios_sistema
+       WHERE id = $1`,
+      [id]
+    );
+
+    if (!actual.rows.length) {
+      return res.status(404).json({
+        ok: false,
+        error: 'Usuario no encontrado.'
+      });
+    }
+
+    const usuarioActual = actual.rows[0];
+    const body = req.body || {};
+
+    const dni = body.dni !== undefined
+      ? String(body.dni).trim()
+      : usuarioActual.dni;
+
+    const nombres = body.nombres !== undefined
+      ? String(body.nombres).trim()
+      : usuarioActual.nombres;
+
+    const correo = body.correo !== undefined
+      ? String(body.correo).trim().toLowerCase()
+      : usuarioActual.correo;
+
+    const rol = body.rol !== undefined
+      ? String(body.rol).trim().toUpperCase()
+      : usuarioActual.rol;
+
+    const password = body.password;
+
+    if (!/^\d{8}$/.test(dni)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El DNI debe contener exactamente 8 dígitos.'
+      });
+    }
+
+    if (!nombres || nombres.length > 150) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Los nombres son obligatorios y no deben superar 150 caracteres.'
+      });
+    }
+
+    if (!validarCorreo(correo) || correo.length > 150) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El correo electrónico no es válido.'
+      });
+    }
+
+    if (!ROLES_VALIDOS.includes(rol)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El rol indicado no es válido.'
+      });
+    }
+
+    // Evitar que el administrador modifique su propio rol.
+    if (
+      Number(req.usuario.id) === id &&
+      rol !== usuarioActual.rol
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: 'No puede modificar su propio rol.'
+      });
+    }
+
+    if (password !== undefined && password !== '') {
+      if (
+        typeof password !== 'string' ||
+        password.length < 10 ||
+        password.length > 128
+      ) {
+        return res.status(400).json({
+          ok: false,
+          error: 'La nueva contraseña debe tener entre 10 y 128 caracteres.'
+        });
+      }
+    }
+
+    // Evitar dejar al sistema sin ningún administrador activo.
+    if (
+      usuarioActual.activo &&
+      usuarioActual.rol === 'ADMIN' &&
+      rol !== 'ADMIN'
+    ) {
+      const conteo = await pool.query(
+        `SELECT COUNT(*)::int AS total
+         FROM public.usuarios_sistema
+         WHERE rol = 'ADMIN' AND activo = TRUE`
+      );
+
+      if (conteo.rows[0].total <= 1) {
+        return res.status(400).json({
+          ok: false,
+          error: 'No se puede retirar el rol del último administrador activo.'
+        });
+      }
+    }
+
+    const parametros = [dni, nombres, correo, rol, id];
+
+    let consulta = `
+      UPDATE public.usuarios_sistema
+      SET dni = $1,
+          nombres = $2,
+          correo = $3,
+          rol = $4
+    `;
+
+    if (password) {
+      const passwordHash = await bcrypt.hash(password, 12);
+      parametros.push(passwordHash);
+      consulta += `, password_hash = $${parametros.length}`;
+    }
+
+    consulta += `
+      WHERE id = $5
+      RETURNING id, dni, nombres, correo, rol, activo, creado_en
+    `;
+
+    const { rows } = await pool.query(consulta, parametros);
+
+    return res.json({
+      ok: true,
+      usuario: rows[0]
+    });
+
+  } catch (error) {
+    const duplicado = errorDuplicado(error, res);
+    if (duplicado) return duplicado;
+
+    console.error('Error al actualizar usuario:', error);
+
+    return res.status(500).json({
+      ok: false,
+      error: 'No fue posible actualizar el usuario.'
+    });
+  }
+}
+
+// -----------------------------------------------------
+// ACTIVAR / DESACTIVAR USUARIO
+// -----------------------------------------------------
+
+export async function cambiarEstadoUsuario(req, res) {
+  try {
+    const id = validarId(req.params.id);
+    const { activo } = req.body || {};
+
+    if (!id) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El identificador del usuario no es válido.'
+      });
+    }
+
+    if (typeof activo !== 'boolean') {
+      return res.status(400).json({
+        ok: false,
+        error: 'Debe indicar el estado activo como verdadero o falso.'
+      });
+    }
+
+    if (Number(req.usuario.id) === id && !activo) {
+      return res.status(400).json({
+        ok: false,
+        error: 'No puede desactivar su propia cuenta.'
+      });
+    }
+
+    const actual = await pool.query(
+      `SELECT id, rol, activo
+       FROM public.usuarios_sistema
+       WHERE id = $1`,
+      [id]
+    );
+
+    if (!actual.rows.length) {
+      return res.status(404).json({
+        ok: false,
+        error: 'Usuario no encontrado.'
+      });
+    }
+
+    const usuarioActual = actual.rows[0];
+
+    if (
+      usuarioActual.activo &&
+      !activo &&
+      usuarioActual.rol === 'ADMIN'
+    ) {
+      const conteo = await pool.query(
+        `SELECT COUNT(*)::int AS total
+         FROM public.usuarios_sistema
+         WHERE rol = 'ADMIN' AND activo = TRUE`
+      );
+
+      if (conteo.rows[0].total <= 1) {
+        return res.status(400).json({
+          ok: false,
+          error: 'No se puede desactivar al último administrador activo.'
+        });
+      }
+    }
+
+    const { rows } = await pool.query(
+      `UPDATE public.usuarios_sistema
+       SET activo = $1
+       WHERE id = $2
+       RETURNING id, dni, nombres, correo, rol, activo, creado_en`,
+      [activo, id]
+    );
+
+    return res.json({
+      ok: true,
+      usuario: rows[0]
+    });
+
+  } catch (error) {
+    console.error('Error al cambiar estado del usuario:', error);
+
+    return res.status(500).json({
+      ok: false,
+      error: 'No fue posible cambiar el estado del usuario.'
     });
   }
 }
