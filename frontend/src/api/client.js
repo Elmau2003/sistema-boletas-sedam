@@ -1,4 +1,6 @@
 
+// frontend/src/api/client.js
+
 const BASE_URL = (
   import.meta.env.VITE_API_URL || 'http://localhost:3005/api'
 ).replace(/\/+$/, '');
@@ -23,7 +25,8 @@ export async function apiRequest(
     method = 'GET',
     body,
     headers = {},
-    auth = true
+    auth = true,
+    responseType = 'json'
   } = {}
 ) {
   const path = endpoint.startsWith('/')
@@ -71,6 +74,40 @@ export async function apiRequest(
     );
   }
 
+  if (response.status === 401 && auth) {
+    window.dispatchEvent(
+      new CustomEvent('sedam:token-expired')
+    );
+  }
+
+  // Respuesta binaria, por ejemplo archivos Excel o PDF.
+  if (responseType === 'blob') {
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => '');
+      let errorData = null;
+
+      try {
+        errorData = errorText ? JSON.parse(errorText) : null;
+      } catch {
+        errorData = null;
+      }
+
+      const message =
+        errorData?.error ||
+        errorData?.message ||
+        errorText ||
+        `Error HTTP ${response.status} al consultar ${path}`;
+
+      const error = new Error(message);
+      error.status = response.status;
+      error.data = errorData;
+
+      throw error;
+    }
+
+    return response.blob();
+  }
+
   const contentType =
     response.headers.get('content-type') || '';
 
@@ -84,12 +121,6 @@ export async function apiRequest(
     data = responseText
       ? { message: responseText }
       : null;
-  }
-
-  if (response.status === 401 && auth) {
-    window.dispatchEvent(
-      new CustomEvent('sedam:token-expired')
-    );
   }
 
   if (!response.ok || data?.ok === false) {

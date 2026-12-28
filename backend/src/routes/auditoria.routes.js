@@ -4,22 +4,30 @@
 import { Router } from 'express';
 
 import {
-  consultarAuditoria
+  consultarAuditoria,
+  exportarAuditoriaExcel,
 } from '../controllers/auditoria.controller.js';
 
 import {
   verificarToken,
-  permitirRoles
+  permitirRoles,
 } from '../middlewares/auth.js';
 
 const router = Router();
 
-// Roles autorizados para consultar auditoría.
 const ROLES_AUDITORIA = [
   'ADMIN',
   'SUPERVISOR',
-  'AUDITOR'
+  'AUDITOR',
 ];
+
+// Exportar auditoría mensual a Excel.
+router.get(
+  '/exportar',
+  verificarToken,
+  permitirRoles(...ROLES_AUDITORIA),
+  exportarAuditoriaExcel
+);
 
 // Consultar auditoría mensual.
 router.get(

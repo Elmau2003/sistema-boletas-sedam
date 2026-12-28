@@ -1,5 +1,5 @@
 
- // frontend/src/pages/AuditoriaPage.jsx
+// frontend/src/pages/AuditoriaPage.jsx
 
 import React, { useEffect, useState } from 'react';
 import {
@@ -13,15 +13,19 @@ import {
   Users,
   History,
   ChevronDown,
-  FileText,
   Mail,
   Copy,
   Building2,
   Clock,
   User,
   Globe,
+  FileSpreadsheet,
 } from 'lucide-react';
-import { consultarAuditoria } from '../api/auditoria.api';
+
+import {
+  consultarAuditoria,
+  exportarAuditoriaExcel,
+} from '../api/auditoria.api';
 
 const MESES = [
   'Enero', 'Febrero', 'Marzo', 'Abril',
@@ -276,47 +280,45 @@ function HistorialMovimientos({ trabajador }) {
 
 function FilaTrabajador({ trabajador, formatearFecha }) {
   return (
-    <>
-      <tr className="align-middle">
-        <td className="px-4 py-3">
-          <div className="font-semibold text-slate-900">
-            {trabajador.nombres}
-          </div>
-          {trabajador.grupo_nombre && (
-            <div className="text-xs text-slate-400">
-              {trabajador.grupo_nombre}
-            </div>
-          )}
-        </td>
-
-        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-          {trabajador.dni}
+    <tr className="align-middle">
+      <td className="px-4 py-3">
+        <div className="font-semibold text-slate-900">
+          {trabajador.nombres}
+        </div>
+        {trabajador.grupo_nombre && (
           <div className="text-xs text-slate-400">
-            {trabajador.codigo}
+            {trabajador.grupo_nombre}
           </div>
-        </td>
+        )}
+      </td>
 
-        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-          {formatearFecha(trabajador.fecha_ingreso_hist)}
-        </td>
+      <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+        {trabajador.dni}
+        <div className="text-xs text-slate-400">
+          {trabajador.codigo}
+        </div>
+      </td>
 
-        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-          {formatearFecha(trabajador.fecha_cese_hist)}
-        </td>
+      <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+        {formatearFecha(trabajador.fecha_ingreso_hist)}
+      </td>
 
-        <td className="whitespace-nowrap px-4 py-3">
-          <EtiquetaEstado trabajador={trabajador} />
-        </td>
+      <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+        {formatearFecha(trabajador.fecha_cese_hist)}
+      </td>
 
-        <td className="whitespace-nowrap px-4 py-3 text-center">
-          {trabajador.boleta_id ? (
-            <HistorialMovimientos trabajador={trabajador} />
-          ) : (
-            <span className="text-xs text-slate-400">Sin movimientos</span>
-          )}
-        </td>
-      </tr>
-    </>
+      <td className="whitespace-nowrap px-4 py-3">
+        <EtiquetaEstado trabajador={trabajador} />
+      </td>
+
+      <td className="whitespace-nowrap px-4 py-3 text-center">
+        {trabajador.boleta_id ? (
+          <HistorialMovimientos trabajador={trabajador} />
+        ) : (
+          <span className="text-xs text-slate-400">Sin movimientos</span>
+        )}
+      </td>
+    </tr>
   );
 }
 
@@ -327,6 +329,7 @@ export function AuditoriaPage() {
   const [mes, setMes] = useState(ahora.getMonth() + 1);
   const [auditoria, setAuditoria] = useState(null);
   const [cargando, setCargando] = useState(false);
+  const [exportando, setExportando] = useState(false);
   const [error, setError] = useState('');
 
   const cargarAuditoria = async () => {
@@ -354,6 +357,35 @@ export function AuditoriaPage() {
 
   const imprimir = () => {
     window.print();
+  };
+
+  const descargarExcel = async () => {
+    setExportando(true);
+    setError('');
+
+    try {
+      const archivo = await exportarAuditoriaExcel({ anio, mes });
+
+      if (!(archivo instanceof Blob) || archivo.size === 0) {
+        throw new Error('El servidor no devolvió un archivo Excel válido.');
+      }
+
+      const url = window.URL.createObjectURL(archivo);
+      const enlace = document.createElement('a');
+
+      enlace.href = url;
+      enlace.download = `auditoria_sedam_${anio}_${String(mes).padStart(2, '0')}.xlsx`;
+
+      document.body.appendChild(enlace);
+      enlace.click();
+      enlace.remove();
+
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.message || 'No se pudo descargar el Excel.');
+    } finally {
+      setExportando(false);
+    }
   };
 
   const formatearFecha = (fecha) => {
@@ -480,7 +512,7 @@ export function AuditoriaPage() {
           <button
             type="button"
             onClick={cargarAuditoria}
-            disabled={cargando}
+            disabled={cargando || exportando}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${cargando ? 'animate-spin' : ''}`} />
@@ -489,8 +521,22 @@ export function AuditoriaPage() {
 
           <button
             type="button"
+            onClick={descargarExcel}
+            disabled={!auditoria || cargando || exportando}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {exportando ? (
+              <RefreshCw className="h-4 w-4 animate-spin" />
+            ) : (
+              <FileSpreadsheet className="h-4 w-4" />
+            )}
+            {exportando ? 'Generando Excel...' : 'Exportar Excel'}
+          </button>
+
+          <button
+            type="button"
             onClick={imprimir}
-            disabled={!auditoria || cargando}
+            disabled={!auditoria || cargando || exportando}
             className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
           >
             <Printer className="h-4 w-4" />
@@ -534,7 +580,7 @@ export function AuditoriaPage() {
         <button
           type="button"
           onClick={cargarAuditoria}
-          disabled={cargando || !Number.isInteger(anio) || anio < 2000 || anio > 2100}
+          disabled={cargando || !Number.isInteger(anio) || anio < 2000 || anio > 2100 || mes < 1 || mes > 12}
           className="h-10 rounded-xl bg-slate-900 px-5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
         >
           Consultar periodo
