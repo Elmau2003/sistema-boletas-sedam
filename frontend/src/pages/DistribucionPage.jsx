@@ -1,3 +1,4 @@
+// frontend/src/pages/DistribucionPage.jsx
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -13,15 +14,18 @@ import {
   Eye,
   Printer,
   RotateCcw,
+  FileText,
 } from 'lucide-react';
 
 import { listarPlanillas } from '../api/planillas.api';
+
 import {
   enviarCorreoLote,
   entregarBoletaVentanilla,
   listarBoletasEnviadas,
   listarBoletasVentanilla,
   obtenerPdfBoletaBlob,
+  obtenerPdfDuplicadoBlob,
   reenviarBoleta,
 } from '../api/boletas.api';
 
@@ -174,6 +178,7 @@ export function DistribucionPage() {
 
       if (resPlanillas.status === 'fulfilled') {
         const pVal = resPlanillas.value;
+
         const pRows = Array.isArray(pVal)
           ? pVal
           : pVal?.planillas || pVal?.data || [];
@@ -185,33 +190,50 @@ export function DistribucionPage() {
         }
       } else {
         errores.push(
-          `Planillas: ${resPlanillas.reason?.message || 'No se pudieron cargar'}`
+          `Planillas: ${
+            resPlanillas.reason?.message ||
+            'No se pudieron cargar'
+          }`
         );
       }
 
       if (resVent.status === 'fulfilled') {
         const vVal = resVent.value;
+
         const vRows = Array.isArray(vVal)
           ? vVal
-          : vVal?.boletas || vVal?.ventanilla || vVal?.data || [];
+          : vVal?.boletas ||
+            vVal?.ventanilla ||
+            vVal?.data ||
+            [];
 
         setBoletasVentanilla(normalizarBoletas(vRows));
       } else {
         errores.push(
-          `Ventanilla: ${resVent.reason?.message || 'No se pudieron cargar'}`
+          `Ventanilla: ${
+            resVent.reason?.message ||
+            'No se pudieron cargar'
+          }`
         );
       }
 
       if (resEnv.status === 'fulfilled') {
         const eVal = resEnv.value;
+
         const eRows = Array.isArray(eVal)
           ? eVal
-          : eVal?.boletas || eVal?.enviadas || eVal?.data || [];
+          : eVal?.boletas ||
+            eVal?.enviadas ||
+            eVal?.data ||
+            [];
 
         setBoletasEnviadas(normalizarBoletas(eRows));
       } else {
         errores.push(
-          `Enviadas: ${resEnv.reason?.message || 'No se pudieron cargar'}`
+          `Enviadas: ${
+            resEnv.reason?.message ||
+            'No se pudieron cargar'
+          }`
         );
       }
 
@@ -228,7 +250,8 @@ export function DistribucionPage() {
   const planillaActiva = useMemo(
     () =>
       planillas.find(
-        (p) => String(p.id) === String(planillaSeleccionada)
+        (p) =>
+          String(p.id) === String(planillaSeleccionada)
       ) || null,
     [planillas, planillaSeleccionada]
   );
@@ -268,17 +291,29 @@ export function DistribucionPage() {
   ]);
 
   // --------------------------------------------------
-  // VISOR PDF
+  // VISOR DE PDF
   // --------------------------------------------------
 
-  const handleVerBoleta = async (boleta) => {
+  const abrirVisorPdf = async (boleta, tipo = 'ORIGINAL') => {
     const boletaId = boleta?._id ?? boleta?.id;
 
-    setCargandoPdfId(boletaId || 'loading');
+    if (!boletaId) {
+      setAlert({
+        type: 'error',
+        text: 'No se encontró el identificador de la boleta.',
+      });
+
+      return;
+    }
+
+    setCargandoPdfId(boletaId);
     setAlert(null);
 
     try {
-      const blob = await obtenerPdfBoletaBlob(boleta);
+      const blob =
+        tipo === 'DUPLICADO'
+          ? await obtenerPdfDuplicadoBlob(boleta)
+          : await obtenerPdfBoletaBlob(boleta);
 
       if (visorPdf?.url) {
         window.URL.revokeObjectURL(visorPdf.url);
@@ -287,17 +322,23 @@ export function DistribucionPage() {
       const url = window.URL.createObjectURL(blob);
       const nombre = obtenerNombre(boleta);
 
+      const tituloDocumento =
+        tipo === 'DUPLICADO'
+          ? 'DUPLICADO'
+          : boleta?.nombre_archivo_pdf || 'Boleta PDF';
+
       setVisorPdf({
         url,
-        titulo: `${nombre} — ${
-          boleta?.nombre_archivo_pdf || 'Boleta PDF'
-        }`,
+        titulo: `${nombre} — ${tituloDocumento}`,
+        tipo,
         boleta,
       });
     } catch (err) {
       setAlert({
         type: 'error',
-        text: err.message || 'No se pudo abrir la boleta.',
+        text:
+          err.message ||
+          'No se pudo abrir el documento PDF.',
       });
     } finally {
       setCargandoPdfId(null);
@@ -403,7 +444,9 @@ export function DistribucionPage() {
 
       setAlert({
         type: 'error',
-        text: err.message || 'No se pudo ejecutar el envío masivo.',
+        text:
+          err.message ||
+          'No se pudo ejecutar el envío masivo.',
       });
     } finally {
       setSendingBatch(false);
@@ -413,6 +456,14 @@ export function DistribucionPage() {
   // --------------------------------------------------
   // ENTREGA ORIGINAL EN VENTANILLA
   // --------------------------------------------------
+
+  const abrirModalEntrega = (boleta) => {
+    setEntregaModal({
+      ...boleta,
+      nombres: obtenerNombre(boleta),
+      observacion: 'Entregado en ventanilla',
+    });
+  };
 
   const handleConfirmarEntregaVentanilla = async () => {
     const boletaId =
@@ -450,7 +501,9 @@ export function DistribucionPage() {
     } catch (err) {
       setAlert({
         type: 'error',
-        text: err.message || 'No se pudo registrar la entrega.',
+        text:
+          err.message ||
+          'No se pudo registrar la entrega.',
       });
     } finally {
       setEntregandoId(null);
@@ -465,8 +518,6 @@ export function DistribucionPage() {
     const autorizado = tieneAutorizacionCorreo(boleta);
     const correoValido = tieneCorreoValido(boleta);
 
-    // Se propone correo solo si está autorizado y tiene
-    // una dirección válida. En caso contrario, ventanilla.
     const canalInicial =
       autorizado && correoValido
         ? 'CORREO'
@@ -495,13 +546,12 @@ export function DistribucionPage() {
 
     const canal = reenvioModal.canal || 'VENTANILLA';
 
-    // Validación adicional en frontend.
-    // La validación definitiva también debe existir en backend.
     if (canal === 'CORREO') {
       if (!tieneAutorizacionCorreo(reenvioModal)) {
         setAlert({
           type: 'error',
-          text: 'El trabajador no tiene autorización para recibir boletas por correo.',
+          text:
+            'El trabajador no tiene autorización para recibir boletas por correo.',
         });
 
         return;
@@ -510,7 +560,8 @@ export function DistribucionPage() {
       if (!tieneCorreoValido(reenvioModal)) {
         setAlert({
           type: 'error',
-          text: 'El trabajador no tiene un correo electrónico válido registrado.',
+          text:
+            'El trabajador no tiene un correo electrónico válido registrado.',
         });
 
         return;
@@ -530,21 +581,25 @@ export function DistribucionPage() {
 
       const nombre = obtenerNombre(reenvioModal);
 
+      const correo = obtenerCorreo(reenvioModal);
+
       setReenvioModal(null);
 
       setAlert({
         type: 'success',
         text:
           canal === 'CORREO'
-            ? `La copia fue enviada por correo a ${obtenerCorreo(reenvioModal)}.`
-            : `La entrega de la copia física fue registrada para ${nombre}.`,
+            ? `La copia duplicada fue enviada por correo a ${correo}.`
+            : `La entrega de la copia duplicada fue registrada para ${nombre}.`,
       });
 
       await cargarTodo(planillaSeleccionada);
     } catch (err) {
       setAlert({
         type: 'error',
-        text: err.message || 'No se pudo procesar la solicitud de copia.',
+        text:
+          err.message ||
+          'No se pudo procesar la solicitud de copia.',
       });
     } finally {
       setReenviandoId(null);
@@ -826,6 +881,7 @@ export function DistribucionPage() {
               <tbody className="divide-y divide-slate-100 text-sm">
                 {listaVisible.map((b) => {
                   const nombre = obtenerNombre(b);
+
                   const dni =
                     b.dni || b.trabajador_dni || '—';
 
@@ -868,64 +924,33 @@ export function DistribucionPage() {
                       </td>
 
                       <td className="px-6 py-4 text-right">
-                        <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                        {subTab === 'ventanilla' ? (
                           <button
                             type="button"
                             disabled={
-                              cargandoPdfId ===
-                              (b._id ?? 'loading')
+                              !b._id ||
+                              entregandoId === b._id
                             }
-                            onClick={() => handleVerBoleta(b)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-50"
+                            onClick={() => abrirModalEntrega(b)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
                           >
-                            <Eye className="h-3.5 w-3.5 text-sky-600" />
-
-                            {cargandoPdfId === b._id
-                              ? 'Abriendo...'
-                              : 'Ver / Imprimir'}
+                            <UserCheck className="h-3.5 w-3.5" />
+                            Registrar entrega
                           </button>
-
-                          {subTab === 'ventanilla' ? (
-                            <button
-                              type="button"
-                              disabled={
-                                !b._id ||
-                                entregandoId === b._id
-                              }
-                              onClick={() =>
-                                setEntregaModal({
-                                  ...b,
-                                  nombres: nombre,
-                                  observacion:
-                                    'Entregado en ventanilla',
-                                })
-                              }
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
-                            >
-                              <UserCheck className="h-3.5 w-3.5" />
-
-                              {entregandoId === b._id
-                                ? 'Registrando...'
-                                : 'Registrar entrega'}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={
-                                !b._id ||
-                                reenviandoId === b._id
-                              }
-                              onClick={() => abrirModalCopia(b)}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-
-                              {reenviandoId === b._id
-                                ? 'Procesando...'
-                                : 'Solicitar copia'}
-                            </button>
-                          )}
-                        </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={
+                              !b._id ||
+                              reenviandoId === b._id
+                            }
+                            onClick={() => abrirModalCopia(b)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Solicitar copia
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -940,11 +965,23 @@ export function DistribucionPage() {
       <Modal
         open={Boolean(visorPdf)}
         onClose={cerrarVisorPdf}
-        title="Vista previa de boleta PDF"
+        title={
+          visorPdf?.tipo === 'DUPLICADO'
+            ? 'Vista previa de copia duplicada'
+            : 'Vista previa de boleta PDF'
+        }
         subtitle={visorPdf?.titulo}
+        priority
       >
         {visorPdf && (
           <div className="space-y-4">
+            {visorPdf.tipo === 'DUPLICADO' && (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                <FileText className="h-4 w-4 shrink-0" />
+                Este documento contiene el sello DUPLICADO en sus páginas.
+              </div>
+            )}
+
             <div className="h-[65vh] w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
               <iframe
                 id="visor-boleta-iframe"
@@ -961,7 +998,7 @@ export function DistribucionPage() {
                 className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700"
               >
                 <Printer className="h-4 w-4" />
-                Imprimir boleta
+                Imprimir {visorPdf.tipo === 'DUPLICADO' ? 'copia' : 'boleta'}
               </button>
 
               <button
@@ -1073,12 +1110,12 @@ export function DistribucionPage() {
         )}
       </Modal>
 
-      {/* CONFIRMAR ENTREGA ORIGINAL */}
+      {/* MODAL DE ENTREGA ORIGINAL */}
       <Modal
         open={Boolean(entregaModal)}
         onClose={() => setEntregaModal(null)}
-        title="Confirmar entrega en ventanilla"
-        subtitle="Verifica el trabajador, revisa o imprime la boleta y registra la entrega."
+        title="Registrar entrega en ventanilla"
+        subtitle="Verifica al trabajador, revisa o imprime la boleta original y registra la entrega."
       >
         {entregaModal && (
           <div className="space-y-4 text-sm">
@@ -1090,17 +1127,26 @@ export function DistribucionPage() {
                 </div>
 
                 <div className="text-xs text-slate-600">
-                  DNI: <strong>{entregaModal.dni || '—'}</strong>
+                  DNI: <strong>{entregaModal.dni || entregaModal.trabajador_dni || '—'}</strong>
                 </div>
               </div>
 
               <button
                 type="button"
-                onClick={() => handleVerBoleta(entregaModal)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                disabled={
+                  cargandoPdfId ===
+                  (entregaModal._id ?? entregaModal.id)
+                }
+                onClick={() =>
+                  abrirVisorPdf(entregaModal, 'ORIGINAL')
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
               >
-                <Printer className="h-3.5 w-3.5 text-sky-600" />
-                Ver / Imprimir
+                <Eye className="h-3.5 w-3.5 text-sky-600" />
+                {cargandoPdfId ===
+                (entregaModal._id ?? entregaModal.id)
+                  ? 'Abriendo...'
+                  : 'Ver / Imprimir original'}
               </button>
             </div>
 
@@ -1152,12 +1198,12 @@ export function DistribucionPage() {
         )}
       </Modal>
 
-      {/* REGISTRAR COPIA */}
+      {/* MODAL DE SOLICITUD DE COPIA */}
       <Modal
         open={Boolean(reenvioModal)}
         onClose={() => setReenvioModal(null)}
-        title="Registrar copia de boleta"
-        subtitle="Selecciona cómo se atenderá la solicitud del trabajador."
+        title="Solicitar copia de boleta"
+        subtitle="La copia se genera con el sello DUPLICADO. El documento original firmado no se modifica."
       >
         {reenvioModal && (
           <div className="space-y-4 text-sm">
@@ -1169,7 +1215,12 @@ export function DistribucionPage() {
               </div>
 
               <div className="text-xs text-sky-800">
-                DNI: <strong>{reenvioModal.dni || '—'}</strong>
+                DNI:{' '}
+                <strong>
+                  {reenvioModal.dni ||
+                    reenvioModal.trabajador_dni ||
+                    '—'}
+                </strong>
               </div>
 
               <div className="text-xs text-sky-800">
@@ -1187,6 +1238,50 @@ export function DistribucionPage() {
                     : 'No autorizado'}
                 </strong>
               </div>
+            </div>
+
+            {/* DOCUMENTO DUPLICADO */}
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+                    <FileText className="h-5 w-5" />
+                  </div>
+
+                  <div>
+                    <div className="font-semibold text-slate-900">
+                      Copia de boleta
+                    </div>
+
+                    <div className="text-xs text-slate-500">
+                      PDF con sello DUPLICADO
+                    </div>
+                  </div>
+                </div>
+
+                <span className="rounded-md border border-rose-300 px-2 py-1 text-xs font-bold tracking-wide text-rose-700">
+                  DUPLICADO
+                </span>
+              </div>
+
+              <button
+                type="button"
+                disabled={
+                  cargandoPdfId ===
+                  (reenvioModal._id ?? reenvioModal.id)
+                }
+                onClick={() =>
+                  abrirVisorPdf(reenvioModal, 'DUPLICADO')
+                }
+                className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Eye className="h-4 w-4 text-sky-600" />
+
+                {cargandoPdfId ===
+                (reenvioModal._id ?? reenvioModal.id)
+                  ? 'Generando vista previa...'
+                  : 'Ver / Imprimir PDF duplicado'}
+              </button>
             </div>
 
             {/* CANAL */}
@@ -1222,8 +1317,7 @@ export function DistribucionPage() {
 
               {!tieneAutorizacionCorreo(reenvioModal) && (
                 <p className="mt-2 text-xs text-rose-600">
-                  El trabajador no tiene autorización para recibir boletas por correo.
-                  La copia solo puede atenderse por ventanilla.
+                  El trabajador no tiene autorización para recibir boletas por correo. La copia solo puede atenderse por ventanilla.
                 </p>
               )}
 
@@ -1255,18 +1349,20 @@ export function DistribucionPage() {
               />
             </div>
 
-            {/* AVISO PARA VENTANILLA */}
-            {reenvioModal.canal === 'VENTANILLA' && (
+            {/* AVISO SEGÚN CANAL */}
+            {reenvioModal.canal === 'VENTANILLA' ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
 
                   <p>
-                    Antes de confirmar, imprime y entrega físicamente la copia al trabajador.
-                    Al confirmar, el sistema registrará la entrega como
-                    <strong> ENTREGADO_COPIA</strong>.
+                    Primero revisa e imprime el PDF duplicado. Después confirma la entrega para registrar la operación y su auditoría.
                   </p>
                 </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+                Se enviará el PDF duplicado adjunto al correo autorizado del trabajador. El envío se registrará en la auditoría.
               </div>
             )}
 
@@ -1284,7 +1380,7 @@ export function DistribucionPage() {
                 type="button"
                 disabled={
                   reenviandoId ===
-                  (reenvioModal._id ?? reenvioModal.id) ||
+                    (reenvioModal._id ?? reenvioModal.id) ||
                   (
                     reenvioModal.canal === 'CORREO' &&
                     (
@@ -1303,7 +1399,7 @@ export function DistribucionPage() {
                   ? 'Procesando...'
                   : reenvioModal.canal === 'CORREO'
                     ? 'Enviar copia por correo'
-                    : 'Confirmar entrega física'}
+                    : 'Registrar entrega de copia'}
               </button>
             </div>
           </div>
