@@ -1,5 +1,8 @@
-// src/middlewares/auth.js
+
+// backend/src/middlewares/auth.js
+
 import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
 import { pool } from '../config/db.js';
 
 function obtenerJwtSecret() {
@@ -17,8 +20,6 @@ function obtenerJwtSecret() {
 export async function verificarToken(req, res, next) {
   try {
     const authHeader = req.headers.authorization || '';
-
-    // Formato obligatorio: Authorization: Bearer <token>
     const coincidencia = authHeader.match(/^Bearer\s+(\S+)$/i);
 
     if (!coincidencia) {
@@ -29,9 +30,7 @@ export async function verificarToken(req, res, next) {
     }
 
     const token = coincidencia[1];
-    const secret = obtenerJwtSecret();
-
-    const payload = jwt.verify(token, secret, {
+    const payload = jwt.verify(token, obtenerJwtSecret(), {
       algorithms: ['HS256']
     });
 
@@ -45,7 +44,7 @@ export async function verificarToken(req, res, next) {
     }
 
     const { rows } = await pool.query(
-      `SELECT id, dni, nombres, correo, rol, activo
+      `SELECT id, dni, nombres, correo, rol, activo, password_hash
        FROM public.usuarios_sistema
        WHERE id = $1
        LIMIT 1`,
@@ -61,7 +60,38 @@ export async function verificarToken(req, res, next) {
       });
     }
 
-    req.usuario = usuario;
+    const cambioPasswordPendiente = await bcrypt.compare(
+      usuario.dni,
+      usuario.password_hash
+    );
+
+    req.usuario = {
+      id: usuario.id,
+      dni: usuario.dni,
+      nombres: usuario.nombres,
+      correo: usuario.correo,
+      rol: usuario.rol,
+      cambioPasswordPendiente
+    };
+
+    const ruta = req.originalUrl.split('?')[0];
+
+    const esPerfil = ruta.endsWith('/auth/me');
+    const esCambioPassword =
+      ruta.endsWith('/auth/cambiar-password') &&
+      req.method === 'POST';
+
+    if (
+      cambioPasswordPendiente &&
+      !esPerfil &&
+      !esCambioPassword
+    ) {
+      return res.status(403).json({
+        ok: false,
+        codigo: 'PASSWORD_CHANGE_REQUIRED',
+        error: 'Debe cambiar su contraseña antes de continuar.'
+      });
+    }
 
     return next();
 

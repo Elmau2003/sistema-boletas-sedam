@@ -18,7 +18,10 @@ import {
   LockKeyhole,
   User,
   LoaderCircle,
-  AlertCircle
+  AlertCircle,
+  CheckCircle2,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 
 import { useAuth } from '../../auth/AuthContext';
@@ -77,7 +80,6 @@ function LoginPage({ onLogin }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
-
     setError('');
 
     const valor = identificador.trim();
@@ -232,6 +234,218 @@ function LoginPage({ onLogin }) {
   );
 }
 
+function CambioPasswordObligatorio({ onCerrarSesion, onPasswordActualizada }) {
+  const [password, setPassword] = useState('');
+  const [confirmarPassword, setConfirmarPassword] = useState('');
+  const [mostrarPassword, setMostrarPassword] = useState(false);
+  const [mostrarConfirmacion, setMostrarConfirmacion] = useState(false);
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState('');
+
+  const cumpleLongitud = password.length >= 8 && password.length <= 128;
+  const cumpleMayuscula = /[A-Z]/.test(password);
+  const cumpleMinuscula = /[a-z]/.test(password);
+  const cumpleNumero = /[0-9]/.test(password);
+  const coincide = password.length > 0 && password === confirmarPassword;
+
+  const passwordValida =
+    cumpleLongitud &&
+    cumpleMayuscula &&
+    cumpleMinuscula &&
+    cumpleNumero;
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError('');
+
+    if (!passwordValida) {
+      setError('La contraseña no cumple todos los requisitos.');
+      return;
+    }
+
+    if (!coincide) {
+      setError('Las contraseñas no coinciden.');
+      return;
+    }
+
+    setGuardando(true);
+
+    try {
+      await apiRequest('/auth/cambiar-password', {
+        method: 'POST',
+        body: {
+          password,
+          confirmarPassword
+        }
+      });
+
+      await onPasswordActualizada();
+
+    } catch (err) {
+      setError(
+        err.message || 'No se pudo actualizar la contraseña.'
+      );
+
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  const requisito = (cumple, texto) => (
+    <div className={`flex items-center gap-2 text-xs ${
+      cumple ? 'text-emerald-700' : 'text-slate-500'
+    }`}>
+      <CheckCircle2 className={`h-4 w-4 ${
+        cumple ? 'text-emerald-600' : 'text-slate-300'
+      }`} />
+      {texto}
+    </div>
+  );
+
+  return (
+    <div className="fixed inset-0 z-[200] flex items-center justify-center overflow-y-auto bg-slate-950/70 p-4 backdrop-blur-sm">
+      <div className="my-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl sm:p-8">
+
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+          <LockKeyhole className="h-7 w-7" />
+        </div>
+
+        <div className="mt-5 text-center">
+          <h2 className="text-xl font-bold text-slate-900">
+            Actualiza tu contraseña
+          </h2>
+
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            Por seguridad, debes reemplazar tu contraseña temporal antes de utilizar el sistema.
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+
+          <div>
+            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+              Nueva contraseña
+            </label>
+
+            <div className="relative">
+              <input
+                type={mostrarPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+                disabled={guardando}
+                placeholder="Escribe tu nueva contraseña"
+                className="h-11 w-full rounded-xl border border-slate-300 px-3 pr-11 text-sm outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100 disabled:bg-slate-100"
+                maxLength={128}
+                required
+              />
+
+              <button
+                type="button"
+                onClick={() => setMostrarPassword((v) => !v)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                aria-label={mostrarPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+              >
+                {mostrarPassword
+                  ? <EyeOff className="h-4 w-4" />
+                  : <Eye className="h-4 w-4" />
+                }
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <p className="mb-2 text-xs font-semibold text-slate-700">
+              La contraseña debe cumplir:
+            </p>
+
+            <div className="space-y-1.5">
+              {requisito(cumpleLongitud, 'Entre 8 y 128 caracteres')}
+              {requisito(cumpleMayuscula, 'Al menos una letra mayúscula')}
+              {requisito(cumpleMinuscula, 'Al menos una letra minúscula')}
+              {requisito(cumpleNumero, 'Al menos un número')}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+              Confirmar contraseña
+            </label>
+
+            <div className="relative">
+              <input
+                type={mostrarConfirmacion ? 'text' : 'password'}
+                value={confirmarPassword}
+                onChange={(e) => setConfirmarPassword(e.target.value)}
+                autoComplete="new-password"
+                disabled={guardando}
+                placeholder="Repite la nueva contraseña"
+                className="h-11 w-full rounded-xl border border-slate-300 px-3 pr-11 text-sm outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100 disabled:bg-slate-100"
+                maxLength={128}
+                required
+              />
+
+              <button
+                type="button"
+                onClick={() => setMostrarConfirmacion((v) => !v)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                aria-label={mostrarConfirmacion ? 'Ocultar confirmación' : 'Mostrar confirmación'}
+              >
+                {mostrarConfirmacion
+                  ? <EyeOff className="h-4 w-4" />
+                  : <Eye className="h-4 w-4" />
+                }
+              </button>
+            </div>
+
+            {confirmarPassword && (
+              <p className={`mt-1.5 text-xs ${
+                coincide ? 'text-emerald-700' : 'text-rose-600'
+              }`}>
+                {coincide
+                  ? 'Las contraseñas coinciden.'
+                  : 'Las contraseñas no coinciden.'
+                }
+              </p>
+            )}
+          </div>
+
+          {error && (
+            <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={guardando || !passwordValida || !coincide}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 text-sm font-semibold text-white transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {guardando ? (
+              <>
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+                Actualizando contraseña...
+              </>
+            ) : (
+              'Guardar nueva contraseña'
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onCerrarSesion}
+            disabled={guardando}
+            className="w-full py-2 text-xs font-semibold text-slate-500 transition hover:text-rose-700 disabled:opacity-50"
+          >
+            Cerrar sesión
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export function AppLayout({ activeTab, onSelectTab, children }) {
   const {
     user,
@@ -240,7 +454,8 @@ export function AppLayout({ activeTab, onSelectTab, children }) {
     logout,
     isAuthenticated,
     authLoading,
-    puedeAccederModulo
+    puedeAccederModulo,
+    refreshUser
   } = useAuth();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -374,70 +589,79 @@ export function AppLayout({ activeTab, onSelectTab, children }) {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 lg:flex-row">
+    <>
+      <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 lg:flex-row">
 
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-slate-950 px-4 py-3 text-white lg:hidden">
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-slate-950 px-4 py-3 text-white lg:hidden">
 
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-600">
-            <Building2 className="h-4 w-4" />
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-600">
+              <Building2 className="h-4 w-4" />
+            </div>
+
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                SEDAM Huancayo
+              </div>
+              <div className="text-sm font-bold leading-tight">
+                Boletas Digitales
+              </div>
+            </div>
           </div>
 
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
-              SEDAM Huancayo
-            </div>
-            <div className="text-sm font-bold leading-tight">
-              Boletas Digitales
-            </div>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setMobileMenuOpen((v) => !v)}
-          aria-label="Abrir menú"
-          className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
-        >
-          {mobileMenuOpen
-            ? <X className="h-5 w-5" />
-            : <Menu className="h-5 w-5" />
-          }
-        </button>
-      </header>
-
-      {mobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-sm lg:hidden"
-          onClick={() => setMobileMenuOpen(false)}
-        >
-          <div
-            className="h-full w-72 max-w-[85vw]"
-            onClick={(e) => e.stopPropagation()}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label="Abrir menú"
+            className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
           >
-            {renderSidebarContent()}
-          </div>
-        </div>
-      )}
+            {mobileMenuOpen
+              ? <X className="h-5 w-5" />
+              : <Menu className="h-5 w-5" />
+            }
+          </button>
+        </header>
 
-      <aside className="sticky top-0 hidden h-screen w-72 shrink-0 lg:block">
-        {renderSidebarContent()}
-      </aside>
-
-      <div className="min-w-0 flex-1">
-        <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-
-          {tokenExpired && (
-            <div className="mb-6 flex items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-              <AlertCircle className="h-5 w-5 shrink-0 text-amber-600" />
-              Tu sesión ha expirado. Inicia sesión nuevamente.
+        {mobileMenuOpen && (
+          <div
+            className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-sm lg:hidden"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <div
+              className="h-full w-72 max-w-[85vw]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {renderSidebarContent()}
             </div>
-          )}
+          </div>
+        )}
 
-          {children}
+        <aside className="sticky top-0 hidden h-screen w-72 shrink-0 lg:block">
+          {renderSidebarContent()}
+        </aside>
 
-        </main>
+        <div className="min-w-0 flex-1">
+          <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+
+            {tokenExpired && (
+              <div className="mb-6 flex items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+                <AlertCircle className="h-5 w-5 shrink-0 text-amber-600" />
+                Tu sesión ha expirado. Inicia sesión nuevamente.
+              </div>
+            )}
+
+            {children}
+
+          </main>
+        </div>
       </div>
-    </div>
+
+      {user?.cambioPasswordPendiente && (
+        <CambioPasswordObligatorio
+          onCerrarSesion={logout}
+          onPasswordActualizada={refreshUser}
+        />
+      )}
+    </>
   );
 }

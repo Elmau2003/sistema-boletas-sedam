@@ -39,12 +39,8 @@ const PERMISOS_MODULOS = {
     'distribucion',
     'trabajadores'
   ],
-  VENTANILLA: [
-    'distribucion'
-  ],
-  AUDITOR: [
-    'auditoria'
-  ]
+  VENTANILLA: ['distribucion'],
+  AUDITOR: ['auditoria']
 };
 
 export function AuthProvider({ children }) {
@@ -135,6 +131,17 @@ export function AuthProvider({ children }) {
     setAuthLoading(false);
   }
 
+  async function refreshUser() {
+    const respuesta = await apiRequest('/auth/me');
+
+    if (!respuesta?.ok || !respuesta?.usuario) {
+      throw new Error('No se pudo actualizar la información de la sesión.');
+    }
+
+    setUser(respuesta.usuario);
+    return respuesta.usuario;
+  }
+
   const value = useMemo(() => {
     const rol = String(user?.rol || '').trim().toUpperCase();
 
@@ -169,6 +176,7 @@ export function AuthProvider({ children }) {
       tokenExpired,
       setToken: updateToken,
       logout,
+      refreshUser,
       tieneRol,
       puedeAccederModulo,
       puedeAdministrarUsuarios

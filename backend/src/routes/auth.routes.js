@@ -6,10 +6,12 @@ import { Router } from 'express';
 import {
   login,
   perfil,
+  cambiarPasswordObligatoria,
   registrarUsuario,
   listarUsuarios,
   actualizarUsuario,
-  cambiarEstadoUsuario
+  cambiarEstadoUsuario,
+  restablecerPassword
 } from '../controllers/auth.controller.js';
 
 import {
@@ -22,8 +24,15 @@ const router = Router();
 // Inicio de sesión.
 router.post('/login', login);
 
-// Perfil del usuario autenticado.
+// Perfil autenticado.
 router.get('/me', verificarToken, perfil);
+
+// Cambio obligatorio de contraseña.
+router.post(
+  '/cambiar-password',
+  verificarToken,
+  cambiarPasswordObligatoria
+);
 
 // Administración exclusiva de ADMIN.
 router.get(
@@ -52,6 +61,13 @@ router.patch(
   verificarToken,
   permitirRoles('ADMIN'),
   cambiarEstadoUsuario
+);
+
+router.post(
+  '/usuarios/:id/restablecer-password',
+  verificarToken,
+  permitirRoles('ADMIN'),
+  restablecerPassword
 );
 
 export default router;

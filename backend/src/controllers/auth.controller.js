@@ -19,9 +19,7 @@ function obtenerJwtSecret() {
   const secret = process.env.JWT_SECRET;
 
   if (!secret || secret.length < 32) {
-    throw new Error(
-      'JWT_SECRET no está configurado correctamente. Debe tener al menos 32 caracteres.'
-    );
+    throw new Error('JWT_SECRET no está configurado correctamente.');
   }
 
   return secret;
@@ -34,6 +32,30 @@ function validarCorreo(correo) {
 function validarId(id) {
   const numero = Number(id);
   return Number.isSafeInteger(numero) && numero > 0 ? numero : null;
+}
+
+function validarPassword(password, dni) {
+  if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+    return 'La contraseña debe tener entre 8 y 128 caracteres.';
+  }
+
+  if (!/[A-Z]/.test(password)) {
+    return 'La contraseña debe contener al menos una letra mayúscula.';
+  }
+
+  if (!/[a-z]/.test(password)) {
+    return 'La contraseña debe contener al menos una letra minúscula.';
+  }
+
+  if (!/[0-9]/.test(password)) {
+    return 'La contraseña debe contener al menos un número.';
+  }
+
+  if (password === dni) {
+    return 'La contraseña no puede ser igual al DNI.';
+  }
+
+  return null;
 }
 
 function errorDuplicado(error, res) {
@@ -133,6 +155,8 @@ export async function login(req, res) {
       });
     }
 
+    const cambioPasswordPendiente = password === usuario.dni;
+
     const token = jwt.sign(
       {
         id: usuario.id,
@@ -149,12 +173,14 @@ export async function login(req, res) {
     return res.json({
       ok: true,
       token,
+      cambioPasswordPendiente,
       usuario: {
         id: usuario.id,
         dni: usuario.dni,
         nombres: usuario.nombres,
         correo: usuario.correo,
-        rol: usuario.rol
+        rol: usuario.rol,
+        cambioPasswordPendiente
       }
     });
 
@@ -180,7 +206,69 @@ export async function perfil(req, res) {
 }
 
 // -----------------------------------------------------
+// CAMBIAR CONTRASEÑA OBLIGATORIA
+// -----------------------------------------------------
+
+export async function cambiarPasswordObligatoria(req, res) {
+  try {
+    const { password, confirmarPassword } = req.body || {};
+    const usuario = req.usuario;
+
+    const validacion = validarPassword(password, usuario.dni);
+
+    if (validacion) {
+      return res.status(400).json({
+        ok: false,
+        error: validacion
+      });
+    }
+
+    if (password !== confirmarPassword) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Las contraseñas no coinciden.'
+      });
+    }
+
+    const pendiente = await bcrypt.compare(
+      usuario.dni,
+      usuario.password_hash
+    );
+
+    if (!pendiente) {
+      return res.status(400).json({
+        ok: false,
+        error: 'La contraseña ya fue actualizada. Inicie sesión nuevamente.'
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+
+    await pool.query(
+      `UPDATE public.usuarios_sistema
+       SET password_hash = $1
+       WHERE id = $2`,
+      [passwordHash, usuario.id]
+    );
+
+    return res.json({
+      ok: true,
+      mensaje: 'La contraseña fue actualizada correctamente.'
+    });
+
+  } catch (error) {
+    console.error('Error al cambiar contraseña:', error);
+
+    return res.status(500).json({
+      ok: false,
+      error: 'No fue posible actualizar la contraseña.'
+    });
+  }
+}
+
+// -----------------------------------------------------
 // REGISTRAR USUARIO
+// Contraseña inicial = DNI
 // -----------------------------------------------------
 
 export async function registrarUsuario(req, res) {
@@ -189,7 +277,6 @@ export async function registrarUsuario(req, res) {
       dni,
       nombres,
       correo,
-      password,
       rol = 'OPERADOR'
     } = req.body || {};
 
@@ -205,15 +292,10 @@ export async function registrarUsuario(req, res) {
     const rolNormalizado =
       typeof rol === 'string' ? rol.trim().toUpperCase() : '';
 
-    if (
-      !dniNormalizado ||
-      !nombresNormalizados ||
-      !correoNormalizado ||
-      typeof password !== 'string'
-    ) {
+    if (!dniNormalizado || !nombresNormalizados || !correoNormalizado) {
       return res.status(400).json({
         ok: false,
-        error: 'DNI, nombres, correo y contraseña son obligatorios.'
+        error: 'DNI, nombres y correo son obligatorios.'
       });
     }
 
@@ -231,20 +313,10 @@ export async function registrarUsuario(req, res) {
       });
     }
 
-    if (
-      !validarCorreo(correoNormalizado) ||
-      correoNormalizado.length > 150
-    ) {
+    if (!validarCorreo(correoNormalizado) || correoNormalizado.length > 150) {
       return res.status(400).json({
         ok: false,
         error: 'El correo electrónico no es válido.'
-      });
-    }
-
-    if (password.length < 10 || password.length > 128) {
-      return res.status(400).json({
-        ok: false,
-        error: 'La contraseña debe tener entre 10 y 128 caracteres.'
       });
     }
 
@@ -255,7 +327,7 @@ export async function registrarUsuario(req, res) {
       });
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHash = await bcrypt.hash(dniNormalizado, 12);
 
     const { rows } = await pool.query(
       `INSERT INTO public.usuarios_sistema
@@ -273,6 +345,7 @@ export async function registrarUsuario(req, res) {
 
     return res.status(201).json({
       ok: true,
+      mensaje: 'Usuario creado. Su contraseña inicial es su DNI.',
       usuario: rows[0]
     });
 
@@ -285,6 +358,68 @@ export async function registrarUsuario(req, res) {
     return res.status(500).json({
       ok: false,
       error: 'No fue posible registrar el usuario.'
+    });
+  }
+}
+
+// -----------------------------------------------------
+// RESTABLECER CONTRASEÑA AL DNI
+// -----------------------------------------------------
+
+export async function restablecerPassword(req, res) {
+  try {
+    const id = validarId(req.params.id);
+
+    if (!id) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El identificador del usuario no es válido.'
+      });
+    }
+
+    const resultado = await pool.query(
+      `SELECT id, dni, nombres, activo
+       FROM public.usuarios_sistema
+       WHERE id = $1`,
+      [id]
+    );
+
+    const usuario = resultado.rows[0];
+
+    if (!usuario) {
+      return res.status(404).json({
+        ok: false,
+        error: 'Usuario no encontrado.'
+      });
+    }
+
+    if (!usuario.activo) {
+      return res.status(400).json({
+        ok: false,
+        error: 'No se puede restablecer la contraseña de un usuario inactivo.'
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(usuario.dni, 12);
+
+    await pool.query(
+      `UPDATE public.usuarios_sistema
+       SET password_hash = $1
+       WHERE id = $2`,
+      [passwordHash, id]
+    );
+
+    return res.json({
+      ok: true,
+      mensaje: 'Contraseña restablecida al DNI. El usuario deberá cambiarla al ingresar.'
+    });
+
+  } catch (error) {
+    console.error('Error al restablecer contraseña:', error);
+
+    return res.status(500).json({
+      ok: false,
+      error: 'No fue posible restablecer la contraseña.'
     });
   }
 }
@@ -343,14 +478,7 @@ export async function listarUsuarios(req, res) {
       : '';
 
     const { rows } = await pool.query(
-      `SELECT
-         id,
-         dni,
-         nombres,
-         correo,
-         rol,
-         activo,
-         creado_en
+      `SELECT id, dni, nombres, correo, rol, activo, creado_en
        FROM public.usuarios_sistema
        ${where}
        ORDER BY nombres ASC`,
@@ -451,11 +579,7 @@ export async function actualizarUsuario(req, res) {
       });
     }
 
-    // Evitar que el administrador modifique su propio rol.
-    if (
-      Number(req.usuario.id) === id &&
-      rol !== usuarioActual.rol
-    ) {
+    if (Number(req.usuario.id) === id && rol !== usuarioActual.rol) {
       return res.status(400).json({
         ok: false,
         error: 'No puede modificar su propio rol.'
@@ -463,19 +587,16 @@ export async function actualizarUsuario(req, res) {
     }
 
     if (password !== undefined && password !== '') {
-      if (
-        typeof password !== 'string' ||
-        password.length < 10 ||
-        password.length > 128
-      ) {
+      const validacion = validarPassword(password, dni);
+
+      if (validacion) {
         return res.status(400).json({
           ok: false,
-          error: 'La nueva contraseña debe tener entre 10 y 128 caracteres.'
+          error: validacion
         });
       }
     }
 
-    // Evitar dejar al sistema sin ningún administrador activo.
     if (
       usuarioActual.activo &&
       usuarioActual.rol === 'ADMIN' &&
