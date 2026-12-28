@@ -1,5 +1,5 @@
-
 // backend/src/services/auditoriaService.js
+
 import { pool } from '../config/db.js';
 
 export async function obtenerAuditoriaMensual(anio, mes, usuario) {
@@ -59,7 +59,10 @@ export async function obtenerAuditoriaMensual(anio, mes, usuario) {
         b.firmado_digitalmente,
         b.canal_asignado,
         b.planilla_id,
-        NULLIF(b.detalle_json->'datosLaborales'->>'regimen', '') AS regimen_mes
+        NULLIF(
+          b.detalle_json->'datosLaborales'->>'regimen',
+          ''
+        ) AS regimen_mes
       FROM public.boletas b
       INNER JOIN public.planillas p ON p.id = b.planilla_id
       WHERE p.anio = $1
@@ -118,6 +121,60 @@ export async function obtenerAuditoriaMensual(anio, mes, usuario) {
     [anio, mes, primerDia]
   );
 
+  // Obtener movimientos de todas las boletas del periodo.
+  const idsBoletas = rows
+    .map((row) => row.boleta_id)
+    .filter((id) => id !== null);
+
+  let movimientos = [];
+
+  if (idsBoletas.length > 0) {
+    const historialRes = await pool.query(
+      `
+      SELECT
+        a.id,
+        a.boleta_id,
+        a.accion,
+        a.detalle,
+        a.usuario_id,
+        a.ip_origen,
+        a.registrado_en,
+        u.nombres AS usuario_nombre,
+        u.rol AS usuario_rol
+      FROM public.auditoria_entregas a
+      LEFT JOIN public.usuarios_sistema u
+        ON u.id = a.usuario_id
+      WHERE a.boleta_id = ANY($1::integer[])
+      ORDER BY a.registrado_en DESC, a.id DESC
+      `,
+      [idsBoletas]
+    );
+
+    movimientos = historialRes.rows;
+  }
+
+  // Agrupar movimientos por boleta.
+  const movimientosPorBoleta = movimientos.reduce((acc, movimiento) => {
+    const id = movimiento.boleta_id;
+
+    if (!acc[id]) {
+      acc[id] = [];
+    }
+
+    acc[id].push({
+      id: movimiento.id,
+      accion: movimiento.accion,
+      detalle: movimiento.detalle,
+      usuarioId: movimiento.usuario_id,
+      usuarioNombre: movimiento.usuario_nombre || 'Usuario no identificado',
+      usuarioRol: movimiento.usuario_rol || null,
+      ipOrigen: movimiento.ip_origen,
+      registradoEn: movimiento.registrado_en,
+    });
+
+    return acc;
+  }, {});
+
   const trabajadores = rows.map((row) => ({
     ...row,
     fecha_ingreso_hist: row.fecha_ingreso_hist
@@ -126,14 +183,25 @@ export async function obtenerAuditoriaMensual(anio, mes, usuario) {
     fecha_cese_hist: row.fecha_cese_hist
       ? String(row.fecha_cese_hist).slice(0, 10)
       : null,
-    estado_boleta: row.boleta_id ? row.estado_entrega : row.estado_auditoria,
+    estado_boleta: row.boleta_id
+      ? row.estado_entrega
+      : row.estado_auditoria,
+    movimientos: row.boleta_id
+      ? movimientosPorBoleta[row.boleta_id] || []
+      : [],
   }));
 
   const resumen = {
     total: trabajadores.length,
-    conBoleta: trabajadores.filter((t) => t.estado_auditoria === 'CON BOLETA').length,
-    sinBoleta: trabajadores.filter((t) => t.estado_auditoria === 'SIN BOLETA').length,
-    sinHistorial: trabajadores.filter((t) => t.estado_auditoria === 'SIN HISTORIAL').length,
+    conBoleta: trabajadores.filter(
+      (t) => t.estado_auditoria === 'CON BOLETA'
+    ).length,
+    sinBoleta: trabajadores.filter(
+      (t) => t.estado_auditoria === 'SIN BOLETA'
+    ).length,
+    sinHistorial: trabajadores.filter(
+      (t) => t.estado_auditoria === 'SIN HISTORIAL'
+    ).length,
   };
 
   const porRegimen = Object.values(
@@ -152,13 +220,23 @@ export async function obtenerAuditoriaMensual(anio, mes, usuario) {
       }
 
       const grupo = acc[regimen];
+
       grupo.total += 1;
 
-      if (trabajador.estado_auditoria === 'CON BOLETA') grupo.conBoleta += 1;
-      if (trabajador.estado_auditoria === 'SIN BOLETA') grupo.sinBoleta += 1;
-      if (trabajador.estado_auditoria === 'SIN HISTORIAL') grupo.sinHistorial += 1;
+      if (trabajador.estado_auditoria === 'CON BOLETA') {
+        grupo.conBoleta += 1;
+      }
+
+      if (trabajador.estado_auditoria === 'SIN BOLETA') {
+        grupo.sinBoleta += 1;
+      }
+
+      if (trabajador.estado_auditoria === 'SIN HISTORIAL') {
+        grupo.sinHistorial += 1;
+      }
 
       grupo.trabajadores.push(trabajador);
+
       return acc;
     }, {})
   );
