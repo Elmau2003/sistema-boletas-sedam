@@ -1,4 +1,3 @@
-
 // backend/src/routes/boletas.routes.js
 
 import { Router } from 'express';
@@ -8,6 +7,7 @@ import {
   listarBoletas,
   obtenerBoleta,
   verPdfBoleta,
+  verPdfDuplicado,
   importarFirmasZip,
   enviarCorreoLote,
   listarVentanilla,
@@ -18,13 +18,13 @@ import {
 
 import {
   verificarToken,
-  permitirRoles
+  permitirRoles,
 } from '../middlewares/auth.js';
 
 const router = Router();
 
 const upload = multer({
-  storage: multer.memoryStorage()
+  storage: multer.memoryStorage(),
 });
 
 // Roles autorizados para consultar boletas y distribución.
@@ -32,22 +32,22 @@ const ROLES_BOLETAS = [
   'ADMIN',
   'SUPERVISOR',
   'OPERADOR',
-  'VENTANILLA'
+  'VENTANILLA',
 ];
 
 // Roles autorizados para importar firmas y enviar correos.
 const ROLES_OPERATIVOS = [
   'ADMIN',
   'SUPERVISOR',
-  'OPERADOR'
+  'OPERADOR',
 ];
 
-// Roles autorizados para entregar y reenviar boletas.
+// Roles autorizados para entregar, consultar e imprimir copias.
 const ROLES_DISTRIBUCION = [
   'ADMIN',
   'SUPERVISOR',
   'OPERADOR',
-  'VENTANILLA'
+  'VENTANILLA',
 ];
 
 // Listar boletas.
@@ -74,7 +74,15 @@ router.get(
   listarEnviadas
 );
 
-// Visualizar PDF de una boleta.
+// Generar y visualizar una copia marcada como DUPLICADO.
+router.get(
+  '/:id/pdf-duplicado',
+  verificarToken,
+  permitirRoles(...ROLES_DISTRIBUCION),
+  verPdfDuplicado
+);
+
+// Visualizar PDF original de una boleta.
 router.get(
   '/:id/pdf',
   verificarToken,
@@ -107,7 +115,7 @@ router.post(
   enviarCorreoLote
 );
 
-// Registrar entrega física en ventanilla.
+// Registrar entrega física original en ventanilla.
 router.post(
   '/:id/entregar-ventanilla',
   verificarToken,

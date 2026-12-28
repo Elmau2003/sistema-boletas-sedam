@@ -1,8 +1,10 @@
+
 // backend/src/services/correoService.js
 import fs from 'fs';
 import path from 'path';
 import nodemailer from 'nodemailer';
 import { pool } from '../config/db.js';
+import { generarPdfDuplicado } from './duplicadoPdfService.js';
 
 const MESES = [
   '',
@@ -37,11 +39,7 @@ function crearTransporter() {
     throw new Error('Falta configurar SMTP_HOST en las variables de entorno.');
   }
 
-  const config = {
-    host,
-    port,
-    secure,
-  };
+  const config = { host, port, secure };
 
   if (user && pass) {
     config.auth = { user, pass };
@@ -57,33 +55,89 @@ export async function verificarConexionSmtp() {
 }
 
 /**
- * Envía el PDF firmado de una boleta por correo electrónico.
- * Sirve tanto para envíos iniciales como callback `enviarFn` de `reenviarBoleta`.
+ * Envía una boleta firmada por correo.
+ *
+ * Envío inicial:
+ * - Adjunta el PDF firmado original.
+ *
+ * Reenvío:
+ * - Genera una copia en memoria con sello DUPLICADO.
+ * - No modifica ni vuelve a firmar el PDF original.
  */
-export async function enviarCorreoBoleta(boleta, { esReenvio = false, motivo = null } = {}) {
-  const destino = (boleta.correo_objetivo || boleta.correo_destino || boleta.correo || '').trim();
+export async function enviarCorreoBoleta(
+  boleta,
+  { esReenvio = false, motivo = null } = {}
+) {
+  const destino = (
+    boleta.correo_objetivo ||
+    boleta.correo_destino ||
+    boleta.correo ||
+    ''
+  ).trim();
+
   if (!esCorreoValido(destino)) {
-    throw new Error(`La boleta ${boleta.id || boleta.boleta_id} no tiene correo destino válido.`);
+    throw new Error(
+      `La boleta ${boleta.id || boleta.boleta_id} no tiene correo destino válido.`
+    );
   }
 
   const rutaPdf = boleta.ruta_pdf_firmado;
+
   if (!rutaPdf || !fs.existsSync(rutaPdf)) {
-    throw new Error(`No existe el PDF firmado en disco para la boleta ${boleta.id || boleta.boleta_id}.`);
+    throw new Error(
+      `No existe el PDF firmado en disco para la boleta ${boleta.id || boleta.boleta_id}.`
+    );
   }
 
-  const nombreAdjunto = path.basename(boleta.nombre_archivo_pdf || rutaPdf);
-  const nombreMes = MESES[Number(boleta.mes)] || String(boleta.mes || '');
-  const periodoTexto = boleta.anio && boleta.mes ? `${nombreMes} ${boleta.anio}` : 'remuneraciones';
-  const prefijoAsunto = esReenvio ? '[REENVÍO] ' : '';
+  const nombreOriginal = path.basename(
+    boleta.nombre_archivo_pdf || rutaPdf
+  );
 
-  const asunto = `${prefijoAsunto}Boleta de Pago Firmada - ${periodoTexto} | E.P.S. SEDAM Huancayo`;
+  const extension = path.extname(nombreOriginal) || '.pdf';
+  const nombreBase = path.basename(nombreOriginal, extension);
+
+  let adjunto;
+
+  if (esReenvio) {
+    const pdfDuplicado = await generarPdfDuplicado(rutaPdf);
+
+    adjunto = {
+      filename: `${nombreBase}_DUPLICADO${extension}`,
+      content: pdfDuplicado,
+      contentType: 'application/pdf',
+    };
+  } else {
+    adjunto = {
+      filename: nombreOriginal,
+      path: rutaPdf,
+      contentType: 'application/pdf',
+    };
+  }
+
+  const nombreMes = MESES[Number(boleta.mes)] || String(boleta.mes || '');
+
+  const periodoTexto =
+    boleta.anio && boleta.mes
+      ? `${nombreMes} ${boleta.anio}`
+      : 'remuneraciones';
+
+  const prefijoAsunto = esReenvio ? '[REENVÍO DE DUPLICADO] ' : '';
+
+  const asunto =
+    `${prefijoAsunto}Boleta de Pago Firmada - ${periodoTexto} | E.P.S. SEDAM Huancayo`;
 
   const textoPlano = [
     `Estimado(a) ${boleta.nombres || 'trabajador(a)'},`,
     '',
-    `Adjuntamos su boleta de pago firmada digitalmente correspondiente a ${periodoTexto}.`,
+    esReenvio
+      ? `Adjuntamos una copia duplicada de su boleta de pago firmada digitalmente correspondiente a ${periodoTexto}.`
+      : `Adjuntamos su boleta de pago firmada digitalmente correspondiente a ${periodoTexto}.`,
     boleta.dni ? `DNI: ${boleta.dni}` : null,
-    esReenvio && motivo ? `Motivo del reenvío: ${motivo}` : null,
+    esReenvio && motivo ? `Motivo de la copia: ${motivo}` : null,
+    '',
+    esReenvio
+      ? 'El documento adjunto contiene la marca DUPLICADO y conserva la firma digital original.'
+      : null,
     '',
     'E.P.S. SEDAM Huancayo - Área de Planillas / Recursos Humanos.',
   ]
@@ -100,13 +154,7 @@ export async function enviarCorreoBoleta(boleta, { esReenvio = false, motivo = n
     to: destino,
     subject: asunto,
     text: textoPlano,
-    attachments: [
-      {
-        filename: nombreAdjunto,
-        path: rutaPdf,
-        contentType: 'application/pdf',
-      },
-    ],
+    attachments: [adjunto],
   });
 
   return {
@@ -114,16 +162,26 @@ export async function enviarCorreoBoleta(boleta, { esReenvio = false, motivo = n
     accepted: info.accepted,
     rejected: info.rejected,
     destino,
+    esReenvio,
+    nombreAdjunto: adjunto.filename,
   };
 }
 
-export async function actualizarEstadoPlanillaSiDistribuida(dbClient, planillaId) {
+export async function actualizarEstadoPlanillaSiDistribuida(
+  dbClient,
+  planillaId
+) {
   const estadoPlanRes = await dbClient.query(
     `
     SELECT
       COUNT(*)::int AS total,
       COUNT(*) FILTER (
-        WHERE estado_entrega IN ('PENDIENTE_FIRMA', 'LISTO_ENVIO', 'PENDIENTE_VENTANILLA', 'ERROR_CORREO')
+        WHERE estado_entrega IN (
+          'PENDIENTE_FIRMA',
+          'LISTO_ENVIO',
+          'PENDIENTE_VENTANILLA',
+          'ERROR_CORREO'
+        )
       )::int AS pendientes_o_error
     FROM boletas
     WHERE planilla_id = $1
@@ -132,7 +190,11 @@ export async function actualizarEstadoPlanillaSiDistribuida(dbClient, planillaId
   );
 
   if (estadoPlanRes.rows.length === 0) return;
-  const { total, pendientes_o_error: pendientesOError } = estadoPlanRes.rows[0];
+
+  const {
+    total,
+    pendientes_o_error: pendientesOError,
+  } = estadoPlanRes.rows[0];
 
   if (total > 0 && pendientesOError === 0) {
     await dbClient.query(
@@ -147,7 +209,8 @@ export async function actualizarEstadoPlanillaSiDistribuida(dbClient, planillaId
 }
 
 /**
- * Envía todas las boletas firmadas en estado LISTO_ENVIO de una planilla (o todas).
+ * Envía todas las boletas firmadas en estado LISTO_ENVIO.
+ * El envío masivo siempre utiliza el PDF firmado original.
  */
 export async function enviarLoteCorreoPlanilla({
   planillaId = null,
@@ -156,6 +219,7 @@ export async function enviarLoteCorreoPlanilla({
   ipOrigen = null,
 } = {}) {
   const params = [];
+
   let sql = `
     SELECT
       b.id,
@@ -201,10 +265,12 @@ export async function enviarLoteCorreoPlanilla({
 
   for (const boleta of pendientes) {
     planillasAfectadas.add(boleta.planilla_id);
+
     const destino = (boleta.correo_objetivo || '').trim();
 
     if (!esCorreoValido(destino)) {
       const msg = 'Sin correo electrónico válido registrado para envío.';
+
       await pool.query(
         `
         UPDATE boletas
@@ -213,18 +279,27 @@ export async function enviarLoteCorreoPlanilla({
         `,
         [boleta.id, msg]
       );
+
       await pool.query(
         `
-        INSERT INTO auditoria_entregas (boleta_id, accion, detalle, usuario_id, ip_origen)
+        INSERT INTO auditoria_entregas
+          (boleta_id, accion, detalle, usuario_id, ip_origen)
         VALUES ($1, 'ERROR_CORREO', $2, $3, $4)
         `,
-        [boleta.id, `${msg} (${boleta.dni} - ${boleta.nombres})`, usuarioId, ipOrigen]
+        [
+          boleta.id,
+          `${msg} (${boleta.dni} - ${boleta.nombres})`,
+          usuarioId,
+          ipOrigen,
+        ]
       );
+
       resultado.errores.push({
         boletaId: boleta.id,
         dni: boleta.dni,
         motivo: msg,
       });
+
       continue;
     }
 
@@ -249,7 +324,8 @@ export async function enviarLoteCorreoPlanilla({
 
       await pool.query(
         `
-        INSERT INTO auditoria_entregas (boleta_id, accion, detalle, usuario_id, ip_origen)
+        INSERT INTO auditoria_entregas
+          (boleta_id, accion, detalle, usuario_id, ip_origen)
         VALUES ($1, 'CORREO_ENVIADO', $2, $3, $4)
         `,
         [
@@ -266,7 +342,9 @@ export async function enviarLoteCorreoPlanilla({
         destino,
       });
     } catch (err) {
-      const detalleError = err?.message || 'Error desconocido al enviar correo';
+      const detalleError =
+        err?.message || 'Error desconocido al enviar correo';
+
       await pool.query(
         `
         UPDATE boletas
@@ -278,10 +356,16 @@ export async function enviarLoteCorreoPlanilla({
 
       await pool.query(
         `
-        INSERT INTO auditoria_entregas (boleta_id, accion, detalle, usuario_id, ip_origen)
+        INSERT INTO auditoria_entregas
+          (boleta_id, accion, detalle, usuario_id, ip_origen)
         VALUES ($1, 'ERROR_CORREO', $2, $3, $4)
         `,
-        [boleta.id, `Fallo envío a ${destino}: ${detalleError}`, usuarioId, ipOrigen]
+        [
+          boleta.id,
+          `Fallo envío a ${destino}: ${detalleError}`,
+          usuarioId,
+          ipOrigen,
+        ]
       );
 
       resultado.errores.push({
