@@ -1,14 +1,15 @@
 # 💧 Sistema de Boletas de Pago — E.P.S. SEDAM Huancayo S.A.
 
-\<p align="center">   \*\*Gestión, generación, firma digital y distribución de boletas de pago.\*\* \</p>
+\<p align="center">   \<strong>Gestión, generación, firma digital y distribución de boletas de pago.\</strong> \</p>
 
-\<p align="center">   \<img src="[https://img.shields.io/badge/Estado-En%20desarrollo-blue?style=for-the-badge](https://img.shields.io/badge/Estado-En%20desarrollo-blue?style=for-the-badge)" />   \<img src="[https://img.shields.io/badge/Backend-Node.js-green?style=for-the-badge&logo=node.js](https://img.shields.io/badge/Backend-Node.js-green?style=for-the-badge\&logo=node.js)" />   \<img src="[https://img.shields.io/badge/Frontend-React-61DAFB?style=for-the-badge&logo=react](https://img.shields.io/badge/Frontend-React-61DAFB?style=for-the-badge\&logo=react)" />   \<img src="[https://img.shields.io/badge/Base%20de%20datos-PostgreSQL-336791?style=for-the-badge&logo=postgresql](https://img.shields.io/badge/Base%20de%20datos-PostgreSQL-336791?style=for-the-badge\&logo=postgresql)" /> \</p>
+\<p align="center">   \<img src="[https://img.shields.io/badge/Estado-En%20desarrollo-blue?style=for-the-badge](https://img.shields.io/badge/Estado-En%20desarrollo-blue?style=for-the-badge)" alt="Estado: En desarrollo" />   \<img src="[https://img.shields.io/badge/Backend-Node.js-green?style=for-the-badge&logo=node.js](https://img.shields.io/badge/Backend-Node.js-green?style=for-the-badge\&logo=node.js)" alt="Backend: Node.js" />   \<img src="[https://img.shields.io/badge/Frontend-React-61DAFB?style=for-the-badge&logo=react](https://img.shields.io/badge/Frontend-React-61DAFB?style=for-the-badge\&logo=react)" alt="Frontend: React" />   \<img src="[https://img.shields.io/badge/Base%20de%20datos-PostgreSQL-336791?style=for-the-badge&logo=postgresql](https://img.shields.io/badge/Base%20de%20datos-PostgreSQL-336791?style=for-the-badge\&logo=postgresql)" alt="Base de datos: PostgreSQL" /> \</p>
 
 ---
 
 ## 📌 Descripción
 
 El **Sistema de Boletas de Pago de E.P.S. SEDAM Huancayo S.A.** es una aplicación web desarrollada para optimizar y centralizar el proceso de gestión de boletas de pago del personal de la institución.
+
 
 El sistema permite importar información de planillas desde archivos Excel, generar boletas en formato PDF, gestionar su firma digital y controlar su distribución mediante correo electrónico o entrega presencial.
 
@@ -285,8 +286,8 @@ Sistema desarrollado para apoyar la gestión, control y distribución de boletas
 
 ---
 
-\<p align="center">
-&#x20; \*\*E.P.S. SEDAM Huancayo S.A.\*\*
-&#x20; \<br />
-&#x20; \<sub>Gestión eficiente · Seguridad · Trazabilidad\</sub>
-\</p>
+<p align="center">
+  <strong>E.P.S. SEDAM Huancayo S.A.</strong>
+  <br />
+  <sub>Gestión eficiente · Seguridad · Trazabilidad</sub>
+</p>
