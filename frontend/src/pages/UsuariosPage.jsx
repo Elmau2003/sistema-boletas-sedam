@@ -41,7 +41,6 @@ const FORM_VACIO = {
   dni: '',
   nombres: '',
   correo: '',
-  password: '',
   rol: 'OPERADOR'
 };
 
@@ -63,19 +62,6 @@ function formatoFecha(fecha) {
   });
 }
 
-function validarPassword(password, dni) {
-  if (!password) return true;
-
-  return (
-    password.length >= 8 &&
-    password.length <= 128 &&
-    /[A-Z]/.test(password) &&
-    /[a-z]/.test(password) &&
-    /[0-9]/.test(password) &&
-    password !== dni
-  );
-}
-
 export function UsuariosPage() {
   const { user, refreshUser } = useAuth();
 
@@ -87,6 +73,9 @@ export function UsuariosPage() {
   const [cargando, setCargando] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [restableciendoId, setRestableciendoId] = useState(null);
+
+  const [confirmacion, setConfirmacion] = useState(null);
+  const [procesandoConfirmacion, setProcesandoConfirmacion] = useState(false);
 
   const [usuarioModal, setUsuarioModal] = useState(null);
   const [formulario, setFormulario] = useState(FORM_VACIO);
@@ -142,7 +131,6 @@ export function UsuariosPage() {
       dni: usuario.dni || '',
       nombres: usuario.nombres || '',
       correo: usuario.correo || '',
-      password: '',
       rol: usuario.rol || 'OPERADOR'
     });
 
@@ -170,7 +158,6 @@ export function UsuariosPage() {
     const dni = formulario.dni.trim();
     const nombres = formulario.nombres.trim();
     const correo = formulario.correo.trim().toLowerCase();
-    const password = formulario.password;
 
     if (!/^\d{8}$/.test(dni)) {
       setAlerta({
@@ -188,28 +175,12 @@ export function UsuariosPage() {
       return;
     }
 
-    // La contraseña inicial de un usuario nuevo será su DNI.
-    // El backend se encarga de generar el hash y exigir el cambio.
-    if (esEdicion && password && !validarPassword(password, dni)) {
-      setAlerta({
-        tipo: 'error',
-        mensaje:
-          'La contraseña debe tener entre 8 y 128 caracteres, incluir mayúscula, minúscula y número, y no puede ser igual al DNI.'
-      });
-      return;
-    }
-
     const datos = {
       dni,
       nombres,
       correo,
       rol: formulario.rol
     };
-
-    // Solo se envía contraseña cuando se edita y se escribió una nueva.
-    if (esEdicion && password) {
-      datos.password = password;
-    }
 
     setGuardando(true);
 
@@ -246,40 +217,16 @@ export function UsuariosPage() {
     }
   };
 
-  const alternarEstado = async (usuario) => {
-    const nuevoEstado = !usuario.activo;
-
-    const accion = nuevoEstado ? 'activar' : 'desactivar';
-
-    const confirmado = window.confirm(
-      `¿Desea ${accion} la cuenta de ${usuario.nombres}?`
-    );
-
-    if (!confirmado) return;
-
-    setAlerta(null);
-
-    try {
-      await cambiarEstadoUsuario(usuario.id, nuevoEstado);
-
-      setAlerta({
-        tipo: 'success',
-        mensaje: `La cuenta de ${usuario.nombres} fue ${
-          nuevoEstado ? 'activada' : 'desactivada'
-        } correctamente.`
-      });
-
-      await cargarUsuarios();
-
-    } catch (error) {
-      setAlerta({
-        tipo: 'error',
-        mensaje: error.message || 'No se pudo cambiar el estado del usuario.'
-      });
-    }
+  // Abre la confirmación para activar o desactivar.
+  const alternarEstado = (usuario) => {
+    setConfirmacion({
+      tipo: 'estado',
+      usuario
+    });
   };
 
-  const restablecerPassword = async (usuario) => {
+  // Abre la confirmación para restablecer la contraseña.
+  const restablecerPassword = (usuario) => {
     if (!usuario.activo) {
       setAlerta({
         tipo: 'error',
@@ -288,18 +235,48 @@ export function UsuariosPage() {
       return;
     }
 
-    const confirmado = window.confirm(
-      `¿Desea restablecer la contraseña de ${usuario.nombres}?\n\n` +
-      `La nueva contraseña temporal será su DNI (${usuario.dni}).\n\n` +
-      'El usuario tendrá que cambiarla obligatoriamente en su siguiente ingreso.'
-    );
+    setConfirmacion({
+      tipo: 'password',
+      usuario
+    });
+  };
 
-    if (!confirmado) return;
+  const cerrarConfirmacion = () => {
+    if (procesandoConfirmacion) return;
 
+    setConfirmacion(null);
+  };
+
+  // Ejecuta la acción solamente después de la confirmación.
+  const ejecutarConfirmacion = async () => {
+    if (!confirmacion?.usuario || procesandoConfirmacion) return;
+
+    const { tipo, usuario } = confirmacion;
+
+    setProcesandoConfirmacion(true);
     setAlerta(null);
-    setRestableciendoId(usuario.id);
 
     try {
+      if (tipo === 'estado') {
+        const nuevoEstado = !usuario.activo;
+
+        await cambiarEstadoUsuario(usuario.id, nuevoEstado);
+
+        setAlerta({
+          tipo: 'success',
+          mensaje: `La cuenta de ${usuario.nombres} fue ${
+            nuevoEstado ? 'activada' : 'desactivada'
+          } correctamente.`
+        });
+
+        setConfirmacion(null);
+
+        await cargarUsuarios();
+        return;
+      }
+
+      setRestableciendoId(usuario.id);
+
       await restablecerPasswordUsuario(usuario.id);
 
       setAlerta({
@@ -310,6 +287,8 @@ export function UsuariosPage() {
           'Deberá cambiarla al iniciar sesión.'
       });
 
+      setConfirmacion(null);
+
       // Si ADMIN restableció su propia contraseña,
       // actualizamos la sesión para mostrar el cambio obligatorio.
       if (Number(usuario.id) === Number(user?.id)) {
@@ -319,11 +298,16 @@ export function UsuariosPage() {
     } catch (error) {
       setAlerta({
         tipo: 'error',
-        mensaje: error.message || 'No se pudo restablecer la contraseña.'
+        mensaje: error.message || (
+          tipo === 'password'
+            ? 'No se pudo restablecer la contraseña.'
+            : 'No se pudo cambiar el estado del usuario.'
+        )
       });
 
     } finally {
       setRestableciendoId(null);
+      setProcesandoConfirmacion(false);
     }
   };
 
@@ -754,33 +738,7 @@ export function UsuariosPage() {
             )}
           </div>
 
-          {esEdicion ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-              <div className="mb-2 flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-slate-500" />
-
-                <label className="text-xs font-semibold text-slate-700">
-                  Cambiar contraseña (opcional)
-                </label>
-              </div>
-
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={formulario.password}
-                onChange={(e) => actualizarCampo('password', e.target.value)}
-                disabled={guardando}
-                placeholder="Dejar vacío para conservar la actual"
-                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none focus:border-sky-500 disabled:bg-slate-100"
-                minLength={8}
-                maxLength={128}
-              />
-
-              <p className="mt-2 text-xs text-slate-500">
-                Si escribes una nueva contraseña, debe tener al menos 8 caracteres e incluir mayúscula, minúscula y número. No puede ser igual al DNI.
-              </p>
-            </div>
-          ) : (
+          {!esEdicion && (
             <div className="rounded-xl border border-sky-200 bg-sky-50 p-3">
               <div className="flex items-start gap-2">
                 <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
@@ -826,6 +784,90 @@ export function UsuariosPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Confirmación de acciones sensibles */}
+      <Modal
+        open={Boolean(confirmacion)}
+        onClose={cerrarConfirmacion}
+        title={
+          confirmacion?.tipo === 'password'
+            ? 'Restablecer contraseña'
+            : confirmacion?.usuario?.activo
+              ? 'Desactivar usuario'
+              : 'Activar usuario'
+        }
+      >
+        {confirmacion && (
+          <div className="space-y-4">
+            <div className="flex items-start gap-3">
+              <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                confirmacion.tipo === 'password'
+                  ? 'bg-amber-50 text-amber-700'
+                  : confirmacion.usuario.activo
+                    ? 'bg-rose-50 text-rose-700'
+                    : 'bg-emerald-50 text-emerald-700'
+              }`}>
+                {confirmacion.tipo === 'password'
+                  ? <RotateCcw className="h-5 w-5" />
+                  : <Power className="h-5 w-5" />
+                }
+              </div>
+
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900">
+                  {confirmacion.usuario.nombres}
+                </p>
+
+                <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                  {confirmacion.tipo === 'password'
+                    ? `La contraseña temporal volverá a ser el DNI (${confirmacion.usuario.dni}). El usuario tendrá que establecer una nueva contraseña obligatoriamente en su siguiente ingreso.`
+                    : confirmacion.usuario.activo
+                      ? 'La cuenta quedará desactivada y el usuario ya no podrá ingresar al sistema hasta que un administrador la reactive.'
+                      : 'La cuenta volverá a estar activa y el usuario podrá ingresar al sistema.'
+                  }
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={cerrarConfirmacion}
+                disabled={procesandoConfirmacion}
+                className="h-10 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+
+              <button
+                type="button"
+                onClick={ejecutarConfirmacion}
+                disabled={procesandoConfirmacion}
+                className={`inline-flex h-10 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 ${
+                  confirmacion.tipo === 'password'
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : confirmacion.usuario.activo
+                      ? 'bg-rose-600 hover:bg-rose-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                {procesandoConfirmacion && (
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                )}
+
+                {procesandoConfirmacion
+                  ? 'Procesando...'
+                  : confirmacion.tipo === 'password'
+                    ? 'Sí, restablecer'
+                    : confirmacion.usuario.activo
+                      ? 'Sí, desactivar'
+                      : 'Sí, activar'
+                }
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );
