@@ -1,8 +1,8 @@
-# 💧 Sistema de Boletas de Pago — E.P.S. SEDAM Huancayo S.A.
+# 💧 Sistema de Boletas de Pago
 
-\<p align="center">   \<strong>Gestión, generación, firma digital y distribución de boletas de pago.\</strong> \</p>
+**E.P.S. SEDAM Huancayo S.A.**
 
-\<p align="center">   \<img src="[https://img.shields.io/badge/Estado-En%20desarrollo-blue?style=for-the-badge](https://img.shields.io/badge/Estado-En%20desarrollo-blue?style=for-the-badge)" alt="Estado: En desarrollo" />   \<img src="[https://img.shields.io/badge/Backend-Node.js-green?style=for-the-badge&logo=node.js](https://img.shields.io/badge/Backend-Node.js-green?style=for-the-badge\&logo=node.js)" alt="Backend: Node.js" />   \<img src="[https://img.shields.io/badge/Frontend-React-61DAFB?style=for-the-badge&logo=react](https://img.shields.io/badge/Frontend-React-61DAFB?style=for-the-badge\&logo=react)" alt="Frontend: React" />   \<img src="[https://img.shields.io/badge/Base%20de%20datos-PostgreSQL-336791?style=for-the-badge&logo=postgresql](https://img.shields.io/badge/Base%20de%20datos-PostgreSQL-336791?style=for-the-badge\&logo=postgresql)" alt="Base de datos: PostgreSQL" /> \</p>
+Sistema web para la gestión, generación, firma digital y distribución de boletas de pago del personal de la institución.
 
 ---
 
@@ -10,69 +10,99 @@
 
 El **Sistema de Boletas de Pago de E.P.S. SEDAM Huancayo S.A.** es una aplicación web desarrollada para optimizar y centralizar el proceso de gestión de boletas de pago del personal de la institución.
 
+Permite importar información de planillas, generar boletas en formato PDF, gestionar su firma digital y realizar su distribución mediante correo electrónico o entrega presencial.
 
-El sistema permite importar información de planillas desde archivos Excel, generar boletas en formato PDF, gestionar su firma digital y controlar su distribución mediante correo electrónico o entrega presencial.
+Además, incorpora mecanismos de control de acceso, seguimiento de entregas y auditoría para garantizar la seguridad y trazabilidad de las operaciones.
 
-Además, incorpora mecanismos de seguridad, control de acceso por roles y auditoría de las operaciones realizadas.
+## 🎯 Objetivos
 
-## 🚀 Funcionalidades principales
+- Automatizar la generación de boletas de pago.
+- Centralizar la administración de planillas y trabajadores.
+- Facilitar la firma digital de documentos.
+- Gestionar la distribución de boletas por correo electrónico y ventanilla.
+- Controlar las solicitudes de copias y reenvíos.
+- Mantener un registro de auditoría de las operaciones realizadas.
+- Administrar los accesos según los roles de usuario.
 
-| Módulo                       | Descripción                                                                                             |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------- |
-| 📊 **Planillas**             | Importación y procesamiento de archivos Excel, organización por periodo y grupo laboral.                |
-| 📄 **Generación de boletas** | Generación de documentos PDF individuales a partir de la información procesada.                         |
-| ✍️ **Firmas**                | Gestión de boletas pendientes de firma y documentos firmados digitalmente.                              |
-| 📧 **Distribución**          | Envío de boletas por correo electrónico y control de entregas presenciales.                             |
-| 📑 **Copias y duplicados**   | Emisión de copias con identificación visual de «DUPLICADO», sin alterar el archivo original almacenado. |
-| 👥 **Trabajadores**          | Consulta y gestión de la información laboral y datos de distribución digital.                           |
-| 🔎 **Auditoría**             | Consulta de movimientos y operaciones, con filtros por periodo y exportación a Excel.                   |
-| 🔐 **Usuarios y permisos**   | Administración de cuentas, contraseñas y permisos según el rol asignado.                                |
+## ⚙️ Funcionalidades principales
 
-## 🔐 Seguridad y control de acceso
+### 1. Gestión de planillas
+- Importación de archivos Excel.
+- Organización de planillas por periodo.
+- Procesamiento de información para generar las boletas.
+- Consulta del estado de las planillas.
 
-El sistema implementa autenticación mediante JWT y control de acceso basado en roles.
+### 2. Generación de boletas
+- Generación de documentos PDF individuales.
+- Incorporación de información laboral y remunerativa.
+- Organización de los conceptos remunerativos y descuentos.
+- Preparación de documentos para su firma digital.
 
-### Roles disponibles
+### 3. Firma digital
+- Gestión de boletas pendientes de firma.
+- Integración con el procedimiento de firma digital institucional.
+- Conservación de los documentos firmados.
 
-| Rol          | Permisos generales                                                            |
-| ------------ | ----------------------------------------------------------------------------- |
-| `ADMIN`      | Acceso completo, incluida la administración de usuarios.                      |
-| `SUPERVISOR` | Acceso a todos los módulos operativos, excepto la administración de usuarios. |
-| `OPERADOR`   | Gestión de planillas, firmas, distribución y trabajadores.                    |
-| `VENTANILLA` | Gestión de entregas presenciales y distribución.                              |
-| `AUDITOR`    | Acceso al módulo de auditoría.                                                |
+### 4. Distribución de boletas
+- Envío de boletas mediante correo electrónico.
+- Registro de entregas presenciales en ventanilla.
+- Consulta de estados de distribución.
+- Reenvío de boletas.
+- Gestión de solicitudes de copias.
+- Generación de documentos duplicados con identificación visible de su condición de copia, sin modificar el documento original.
 
-Otras medidas de seguridad:
+### 5. Auditoría
+- Consulta de movimientos por periodo.
+- Seguimiento de las entregas y reenvíos.
+- Identificación de los usuarios responsables de las operaciones.
+- Consulta de movimientos por trabajador.
+- Exportación de información a Excel.
+- Generación de reportes para impresión.
 
-- Contraseñas almacenadas mediante hash.
-- Cambio obligatorio de contraseña cuando corresponde.
-- Restablecimiento de contraseñas por administración.
-- Validación de permisos en el backend.
-- Registro de operaciones de distribución.
-- Protección de los registros de auditoría frente a modificaciones y eliminaciones.
+### 6. Administración de usuarios
+- Creación y edición de usuarios.
+- Activación y desactivación de cuentas.
+- Restablecimiento de contraseñas.
+- Control de permisos según el rol asignado.
+- Cambio obligatorio de contraseña inicial.
 
-## 🧰 Tecnologías utilizadas
+## 👥 Roles de usuario
+
+El sistema contempla los siguientes roles:
+
+| Rol | Permisos principales |
+|---|---|
+| ADMIN | Acceso completo al sistema, incluida la administración de usuarios. |
+| SUPERVISOR | Acceso a los módulos y operaciones del sistema, excepto la administración de usuarios. |
+| OPERADOR | Gestión de planillas, trabajadores, firmas y distribución. |
+| VENTANILLA | Gestión de entregas presenciales y solicitudes de copias. |
+| AUDITOR | Acceso al módulo de auditoría y consulta de movimientos. |
+
+Los permisos se validan desde el backend y se reflejan en las opciones disponibles del frontend.
+
+## 🛠️ Tecnologías utilizadas
 
 ### Backend
-
 - Node.js
 - Express
 - PostgreSQL
-- `pg`
-- JSON Web Token (`jsonwebtoken`)
-- `bcryptjs`
-- `nodemailer`
-- `pdfkit`
-- `pdf-lib`
-- `xlsx`
-- `googleapis`
+- pg
+- JSON Web Token (JWT)
+- bcryptjs
+- Nodemailer
+- PDFKit
+- pdf-lib
+- xlsx
 
 ### Frontend
-
-- React 19
+- React
 - Vite
-- Tailwind CSS 4
+- JavaScript
+- Tailwind CSS
 - Lucide React
+
+### Base de datos
+- PostgreSQL
 
 ## 📁 Estructura del proyecto
 
@@ -82,64 +112,75 @@ sistema-boletas-sedam/
 ├── backend/
 │   ├── database/
 │   │   └── schema.sql
+│   │
 │   ├── src/
-│   │   ├── config/
 │   │   ├── controllers/
-│   │   ├── middlewares/
 │   │   ├── routes/
 │   │   ├── services/
+│   │   ├── middlewares/
+│   │   ├── config/
 │   │   └── server.js
+│   │
 │   ├── .env.example
 │   └── package.json
 │
 ├── frontend/
 │   ├── src/
-│   │   ├── api/
-│   │   ├── auth/
 │   │   ├── components/
 │   │   ├── pages/
+│   │   ├── context/
+│   │   ├── services/
 │   │   └── App.jsx
+│   │
 │   └── package.json
 │
 └── README.md
 ```
 
-## ⚙️ Instalación y configuración
+*La estructura puede ampliarse conforme se incorporen nuevas funcionalidades.*
 
-### 1. Requisitos previos
+## 💻 Requisitos previos
 
-Instalar las siguientes herramientas:
+Antes de instalar el proyecto, es necesario contar con:
 
 - Node.js y npm.
 - PostgreSQL.
 - Git.
+- Un navegador web actualizado.
 
-### 2. Clonar el repositorio
+## 🚀 Instalación y configuración
+
+### 1. Clonar el repositorio
 
 ```bash
 git clone https://github.com/Elmau2003/sistema-boletas-sedam.git
+```
+
+Ingresar al directorio:
+
+```bash
 cd sistema-boletas-sedam
 ```
 
-### 3. Configurar la base de datos
+### 2. Configurar la base de datos
 
-Crear una base de datos en PostgreSQL, por ejemplo:
+Crear una base de datos en PostgreSQL. Por ejemplo:
 
 ```sql
 CREATE DATABASE boletas_sedam;
 ```
 
-Importar la estructura:
+Ejecutar el archivo de estructura:
 
-```bash
-psql -U postgres -d boletas_sedam -f backend/database/schema.sql
+```text
+backend/database/schema.sql
 ```
 
-El archivo `schema.sql` contiene la estructura de la base de datos: tablas, relaciones, restricciones, índices, funciones y triggers. No incluye registros de trabajadores, usuarios ni información de planillas.
+Este archivo contiene la estructura necesaria para crear las tablas, relaciones, índices, restricciones y demás objetos de la base de datos.
 
-**Importante:** después de crear la base de datos, se debe realizar la carga inicial de los datos maestros y configurar el usuario administrador mediante el procedimiento correspondiente de la instalación.
+**Importante:** La estructura de la base de datos no contiene registros de trabajadores ni planillas. Los datos operativos deben incorporarse mediante los procedimientos correspondientes del sistema.
 
-### 4. Configurar el backend
+### 3. Configurar el backend
 
 Ingresar a la carpeta:
 
@@ -147,39 +188,33 @@ Ingresar a la carpeta:
 cd backend
 ```
 
-Instalar dependencias:
+Instalar las dependencias:
 
 ```bash
 npm install
 ```
 
-Crear el archivo `.env` tomando como referencia `.env.example`.
+Crear un archivo `.env` tomando como referencia `.env.example`.
 
-Configurar las variables necesarias:
+Configurar las variables de entorno correspondientes:
 
 ```env
 PORT=3005
-NODE_ENV=development
 
-# PostgreSQL
 DB_HOST=localhost
 DB_PORT=5432
 DB_NAME=boletas_sedam
 DB_USER=postgres
-DB_PASSWORD=TU_PASSWORD
+DB_PASSWORD=
 
-# JWT
-JWT_SECRET=TU_CLAVE_SECRETA_SEGURA
+JWT_SECRET=
 
-# Correo
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=465
-SMTP_SECURE=true
-SMTP_USER=TU_CORREO
-SMTP_PASS=TU_CLAVE_DE_APLICACION
+CORS_ORIGIN=http://localhost:5173
 ```
 
-No subir el archivo `.env` ni credenciales reales al repositorio.
+También deben configurarse las variables de correo electrónico y demás parámetros que figuren en el archivo `.env.example`.
+
+**Importante:** Los valores de las contraseñas y claves secretas deben establecerse en el entorno local y no deben publicarse en el repositorio.
 
 Iniciar el backend:
 
@@ -187,29 +222,27 @@ Iniciar el backend:
 npm run dev
 ```
 
-API disponible en:
+El servidor estará disponible en:
 
-`http://localhost:3005/api`
+```text
+http://localhost:3005
+```
 
-Comprobación del servicio:
+### 4. Configurar el frontend
 
-`http://localhost:3005/api/health`
-
-### 5. Configurar el frontend
-
-Abrir una segunda terminal:
+Abrir otra terminal e ingresar a la carpeta:
 
 ```bash
 cd frontend
 ```
 
-Instalar dependencias:
+Instalar las dependencias:
 
 ```bash
 npm install
 ```
 
-Si se requiere configurar una URL de API distinta, crear un archivo `.env` con:
+Si es necesario, crear el archivo `.env` con la dirección de la API:
 
 ```env
 VITE_API_URL=http://localhost:3005/api
@@ -221,73 +254,63 @@ Iniciar el frontend:
 npm run dev
 ```
 
-Aplicación disponible en:
+La aplicación estará disponible en:
 
-`http://localhost:5173`
+```text
+http://localhost:5173
+```
+
+## 🔗 Direcciones del sistema
+
+| Servicio | Dirección |
+|---|---|
+| Frontend | http://localhost:5173 |
+| Backend | http://localhost:3005 |
+| API | http://localhost:3005/api |
+| Estado del servidor | http://localhost:3005/api/health |
 
 ## 🔄 Flujo general de trabajo
 
-```text
-IMPORTACIÓN DE PLANILLAS
-          │
-          ▼
-   PROCESAMIENTO EXCEL
-          │
-          ▼
-  GENERACIÓN DE BOLETAS PDF
-          │
-          ▼
-     FIRMA DIGITAL
-          │
-          ▼
-      DISTRIBUCIÓN
-       /        \
-      ▼          ▼
-  CORREO     VENTANILLA
-      \          /
-       ▼        ▼
-     REGISTRO Y AUDITORÍA
-```
+El funcionamiento del sistema contempla las siguientes etapas:
 
-## 📋 Consideraciones
+1. Importación de archivos Excel de planillas.
+2. Procesamiento de la información.
+3. Generación de boletas individuales en PDF.
+4. Gestión de la firma digital.
+5. Distribución de boletas mediante correo electrónico o entrega presencial.
+6. Registro de las operaciones realizadas.
+7. Consulta y seguimiento mediante el módulo de auditoría.
 
-- Los archivos originales y documentos firmados deben conservarse de acuerdo con las políticas institucionales de almacenamiento.
-- Las copias emitidas deben identificarse claramente como duplicados.
-- La configuración de correo y servicios externos debe realizarse mediante variables de entorno.
-- Los permisos deben validarse tanto en el frontend como en el backend.
-- Antes de utilizar el sistema en producción, se deben configurar respaldos de PostgreSQL, almacenamiento de documentos y credenciales institucionales.
+## 🔐 Seguridad
 
-## 🛠️ Desarrollo
+El sistema contempla mecanismos de seguridad para proteger la información y controlar las operaciones:
 
-El proyecto está organizado en dos aplicaciones independientes:
+- Autenticación mediante JSON Web Token (JWT).
+- Contraseñas protegidas mediante hash.
+- Control de acceso según roles y permisos.
+- Validación de operaciones en el backend.
+- Restricciones para la administración de usuarios.
+- Restablecimiento controlado de contraseñas.
+- Registro de operaciones para auditoría.
+- Configuración de credenciales mediante variables de entorno.
 
-- `backend`: API REST y lógica de negocio.
-- `frontend`: interfaz web y experiencia de usuario.
+## 🏢 Información institucional
 
-Para generar una compilación de producción del frontend:
+**Entidad:** E.P.S. SEDAM Huancayo S.A.  
+**Área:** Oficina de Recursos Humanos  
+**Región:** Junín, Perú
 
-```bash
-cd frontend
-npm run build
-```
+## 📌 Consideraciones
 
-Para revisar el código con ESLint:
-
-```bash
-npm run lint
-```
-
-## 🏢 Institución
-
-**E.P.S. SEDAM Huancayo S.A.**
-Área de Recursos Humanos / Oficina de Tecnologías de la Información y Comunicaciones.
-
-Sistema desarrollado para apoyar la gestión, control y distribución de boletas de pago institucionales.
+- El sistema está orientado al uso institucional.
+- La base de datos debe estar correctamente configurada antes de iniciar la aplicación.
+- El backend y el frontend deben ejecutarse para utilizar el sistema en entorno local.
+- Los servicios de correo electrónico requieren una configuración válida.
+- La firma digital debe realizarse mediante el procedimiento institucional correspondiente.
+- Las credenciales y archivos con información sensible no deben incorporarse al repositorio.
 
 ---
 
-<p align="center">
-  <strong>E.P.S. SEDAM Huancayo S.A.</strong>
-  <br />
-  <sub>Gestión eficiente · Seguridad · Trazabilidad</sub>
-</p>
+**E.P.S. SEDAM Huancayo S.A.**
+
+*Gestión eficiente · Seguridad · Trazabilidad*
